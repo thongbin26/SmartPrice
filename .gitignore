@@ -1,0 +1,24 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+.env
+.env.*
+!.env.example
+.vscode/
+.DS_Store
+Thumbs.db
+# Real data and serialized artifacts: share only with permission
+/data/raw/*
+!/data/raw/.gitkeep
+/data/interim/*
+!/data/interim/.gitkeep
+/data/processed/*
+!/data/processed/.gitkeep
+!/data/processed/dataset_manifest.json
+*.joblib
+*.pkl
+/backend/model/*
+!/backend/model/.gitkeep
+/tests/_demo_splits/
