@@ -3,6 +3,7 @@
 # Cần có file product-sitemap*.xml trong data/raw/cellphones/<ngày hôm nay>/
 import glob
 import json
+import os
 import pathlib
 import re
 import sys
@@ -15,7 +16,7 @@ from bs4 import BeautifulSoup
 from crawler_template import save_interim
 from smartprice.config import COLUMNS, FEATURES
 
-TODAY = date.today().isoformat()
+TODAY = os.environ.get("CRAWL_DATE") or date.today().isoformat()  # CRAWL_DATE=YYYY-MM-DD: doc lai raw da luu
 RAW = pathlib.Path("data/raw/cellphones") / TODAY
 HEADERS = {"User-Agent": "Mozilla/5.0 (SmartPrice student project)"}
 DELAY = 2.5
@@ -29,6 +30,30 @@ def find(pattern, text):
     m = re.search(pattern, text or "", re.I)
     if m:
         return m.group(1)
+    return None
+
+
+def max_mp(text):
+    """Camera sau: lấy độ phân giải CAO NHẤT trong các ống kính (thường là camera chính).
+    Ổn định hơn tìm chữ "chính"/"góc rộng" vì mỗi trang ghi nhãn trước/sau con số khác nhau:
+    "50MP OIS (Chính) + 8MP", "200MP (góc rộng) + 10MP (tele)", "Siêu rộng 50MP Góc rộng 200 MP"."""
+    nums = re.findall(r"(\d+(?:[.,]\d+)?)\s*(?:\([^)]*\))?\s*(?:MP?(?![a-z])|\+)", text or "", re.I)   # "108M" (trang ghi thiếu P) cũng nhận
+    vals = [float(n.replace(",", ".")) for n in nums]
+    vals = [v for v in vals if 0 < v <= 250]
+    if not vals:
+        return None
+    best = max(vals)
+    return str(int(best)) if best.is_integer() else str(best)
+
+
+def refresh_from_text(text):
+    """Tần số quét màn hình: bỏ các số Hz của PWM / chống nháy / lấy mẫu cảm ứng (vd 3840Hz, 300Hz)."""
+    for m in re.finditer(r"(\d+)\s*Hz", text or "", re.I):
+        before = text[max(0, m.start() - 30):m.start()].lower()
+        if re.search(r"pwm|nháy|lấy mẫu|cảm ứng", before):
+            continue
+        if 30 <= int(m.group(1)) <= 240:
+            return m.group(1)
     return None
 
 
@@ -120,6 +145,8 @@ def extract_offer(url, html):
         price = 0
     if re.search(r"OutOfStock|Discontinued|SoldOut", str(offers.get("availability", ""))):
         return None, "hết hàng/ngừng bán"
+    if re.search(r"PreOrder|BackOrder", str(offers.get("availability", ""))):
+        return None, "đặt trước (chưa bán, giá có cọc)"
     if price <= 0:
         return None, "không có giá"
     if "NewCondition" not in str(offers.get("itemCondition", "NewCondition")):
@@ -146,11 +173,7 @@ def extract_offer(url, html):
         res_w, res_h = None, None
 
     cam = specs.get("Camera sau", "")
-    rear = find(r"chính[^\d]*(\d+)\s*MP", cam)
-    if rear is None:
-        rear = find(r"góc rộng[^\d]*(\d+)\s*MP", cam)
-    if rear is None:
-        rear = find(r"(\d+)\s*MP", cam)
+    rear = max_mp(cam)
     front = find(r"(\d+)\s*MP", specs.get("Camera trước", ""))
     if rear == "0":
         rear = None
@@ -208,7 +231,7 @@ def extract_offer(url, html):
     row["screen_type"] = specs.get("Công nghệ màn hình")
     row["resolution_width"] = res_w
     row["resolution_height"] = res_h
-    row["refresh_rate"] = find(r"(\d+)\s*Hz", screen)
+    row["refresh_rate"] = refresh_from_text(screen)
     row["rear_camera_mp"] = rear
     row["front_camera_mp"] = front
     row["battery_mah"] = battery

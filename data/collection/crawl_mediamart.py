@@ -19,6 +19,7 @@ Kiểm tra quyền thu thập (ngày 2026-12-10):
 
 import html as htmllib      # đổi "&#x2B;" thành "+"
 import json                 # đọc dữ liệu JSON
+import os                   # đọc biến môi trường CRAWL_DATE
 import pathlib              # làm việc với đường dẫn file
 import re                   # biểu thức chính quy (regex) để tìm chữ/số trong văn bản
 import sys                  # đọc tham số dòng lệnh (số 25 hoặc 0)
@@ -36,7 +37,8 @@ from smartprice.config import COLUMNS, FEATURES    # danh sách cột chuẩn c�
 # ============================================================
 # CẤU HÌNH
 # ============================================================
-TODAY = date.today().isoformat()                       # ví dụ "2026-12-10"
+# Đặt CRAWL_DATE=2026-12-10 để đọc lại raw đã lưu của ngày đó (không tải lại)
+TODAY = os.environ.get("CRAWL_DATE") or date.today().isoformat()   # ví dụ "2026-12-10"
 RAW = pathlib.Path("data/raw/mediamart") / TODAY       # thư mục lưu HTML gốc
 HEADERS = {"User-Agent": "Mozilla/5.0 (SmartPrice student project)"}  # giới thiệu mình là ai
 DELAY = 2.5                                            # số giây nghỉ giữa 2 lần tải
@@ -74,6 +76,19 @@ def find(pattern, text):
     if m:
         return m.group(1)
     return None
+
+
+def max_mp(text):
+    """Camera sau: lấy độ phân giải CAO NHẤT trong các ống kính (thường là camera chính).
+    Ổn định hơn tìm chữ "chính"/"góc rộng" vì mỗi trang ghi nhãn trước/sau con số khác nhau:
+    "50MP OIS (Chính) + 8MP", "200MP (góc rộng) + 10MP (tele)", "Siêu rộng 50MP Góc rộng 200 MP"."""
+    nums = re.findall(r"(\d+(?:[.,]\d+)?)\s*(?:\([^)]*\))?\s*(?:MP?(?![a-z])|\+)", text or "", re.I)   # "108M" (trang ghi thiếu P) cũng nhận
+    vals = [float(n.replace(",", ".")) for n in nums]
+    vals = [v for v in vals if 0 < v <= 250]
+    if not vals:
+        return None
+    best = max(vals)
+    return str(int(best)) if best.is_integer() else str(best)
 
 
 def to_gb(text):
@@ -302,6 +317,9 @@ def extract_offer(url, html):
         return None, "hết hàng (ld+json)"
     if re.search(r"ngừng kinh doanh|hết hàng", page_text, re.I):
         return None, "hết hàng / ngừng kinh doanh"
+    # Khối trạng thái của CHÍNH sản phẩm (không phải sản phẩm gợi ý): "Không sẵn hàng"
+    if soup.select_one(".pdetail-status .out-of-stock"):
+        return None, "không sẵn hàng (pdetail-status)"
 
     try:
         price = int(float(offers.get("price")))
@@ -361,9 +379,7 @@ def extract_offer(url, html):
 
     # ---- 3.8 Camera: "Chính 50 MP & Phụ 5MP" -> camera chính = 50
     rear_text = spec("Camera sau")
-    rear = find(r"chính[^\d]*(\d+(?:[.,]\d+)?)\s*MP", rear_text)
-    if rear is None:
-        rear = find(r"(\d+(?:[.,]\d+)?)\s*MP", rear_text)     # không ghi "Chính" thì lấy số MP đầu tiên
+    rear = max_mp(rear_text)
     front = find(r"(\d+(?:[.,]\d+)?)\s*MP", spec("Camera trước"))
 
     # Chống rung quang học: có chữ "OIS" thì = 1, không thấy thì để trống (không tự đoán là 0)
@@ -393,7 +409,7 @@ def extract_offer(url, html):
         charge = find(r"sạc\s+(?:siêu\s+)?nhanh\s+(?:lên đến\s+|tối đa\s+)?(\d{2,3})\s*W\b", page_text)
 
     # ---- 3.11 Pin: "5.000 mAh" -> "5000"
-    battery = find(r"(\d[\d.]{3,6})\s*mAh", spec("Dung lượng pin"))
+    battery = find(r"(?<![\d.,])(\d{1,2}\.\d{3}|\d{4,5})(?![\d.,])\s*mAh", spec("Dung lượng pin"))   # "3.1490" sai -> trống
     if battery:
         battery = battery.replace(".", "")
 
@@ -475,7 +491,7 @@ def main():
     urls = load_urls()
     kept = []
     for u in urls:
-        if not re.search(r"-cu$|-cu-|like-new|trung-bay", u):     # bỏ máy cũ, trưng bày
+        if not re.search(r"-cu$|-cu-|like-new|trung-bay|-dm-?$|-dm-", u):   # bỏ máy cũ, trưng bày (DM = demo)
             kept.append(u)
     urls = kept
 

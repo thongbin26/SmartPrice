@@ -23,6 +23,7 @@ Kiểm tra quyền thu thập (ngày 2026-12-10):
        -> RAM/ROM lấy từ TÊN sản phẩm.
 """
 
+import os
 import pathlib
 import re
 import sys
@@ -35,7 +36,7 @@ from bs4 import BeautifulSoup
 # Dùng lại các hàm phụ đã viết trong crawl_mediamart.py.
 # Quan trọng: 2 nguồn phải tạo mã model/variant theo CÙNG MỘT QUY TẮC (hàm model_slug)
 # thì khi hợp nhất, cùng một máy ở 2 cửa hàng mới có cùng variant_id.
-from crawl_mediamart import detect_os, find, get_product, model_slug, to_gb
+from crawl_mediamart import detect_os, find, get_product, max_mp, model_slug, to_gb
 from crawler_template import save_interim
 from smartprice.config import COLUMNS, FEATURES
 
@@ -43,7 +44,7 @@ from smartprice.config import COLUMNS, FEATURES
 # ============================================================
 # CẤU HÌNH
 # ============================================================
-TODAY = date.today().isoformat()
+TODAY = os.environ.get("CRAWL_DATE") or date.today().isoformat()  # CRAWL_DATE=YYYY-MM-DD: doc lai raw da luu
 RAW = pathlib.Path("data/raw/minhtuan") / TODAY
 HEADERS = {"User-Agent": "Mozilla/5.0 (SmartPrice student project)"}
 DELAY = 2.5
@@ -229,6 +230,9 @@ def extract_offer(url, html):
     # KHÔNG dùng "availability" trong JSON (sai). Trang nào ngừng bán sẽ có khối .prodetail__price--stopsell
     if soup.select_one(".prodetail__price--stopsell"):
         return None, "ngừng kinh doanh"
+    # Không có nút "Mua ngay" = chưa bán được (đặt trước / hết hàng)
+    if not soup.select_one(".btn-pdetail-muangay"):
+        return None, "không có nút Mua ngay (đặt trước / hết hàng)"
     price = get_shown_price(soup)
     if price is None:
         return None, "không có giá hiển thị"
@@ -237,7 +241,7 @@ def extract_offer(url, html):
 
     # ---- 3.3 Tên; loại sản phẩm không phải điện thoại / máy cũ
     name = (product.get("name") or "").strip()
-    if re.search(r"ipad|watch|\btab\b|buds|laptop|macbook", name, re.I):
+    if re.search(r"ipad|watch|\btab\b|\bpad\b|buds|laptop|macbook", name, re.I):   # "\bpad\b": HONOR Pad, Redmi Pad
         return None, "không phải điện thoại"
     if re.search(r"\bcũ\b|like new|trưng bày|99%", name, re.I):
         return None, "máy cũ / trưng bày"
@@ -281,15 +285,14 @@ def extract_offer(url, html):
     else:
         res_w, res_h = None, None
 
-    screen_size = find(r"(\d+(?:[.,]\d+)?)", in_section("màn hình", "Kích thước"))
+    # Bắt buộc có đơn vị inch/" (có trang ghi nhầm "Dài 166.89 mm" của thân máy vào ô này)
+    screen_size = find(r"(\d+(?:[.,]\d+)?)\s*(?:inch|\"|”|'')", in_section("màn hình", "Kích thước"))
     if screen_size:
         screen_size = screen_size.replace(",", ".")
 
     # ---- 3.8 Camera
     rear_text = in_section("camera sau", "Độ phân giải")
-    rear = find(r"chính[^\d]*(\d+(?:[.,]\d+)?)\s*MP", rear_text)
-    if rear is None:
-        rear = find(r"(\d+(?:[.,]\d+)?)\s*MP", rear_text)
+    rear = max_mp(rear_text)
     front = find(r"(\d+(?:[.,]\d+)?)\s*MP", in_section("camera trước", "Độ phân giải"))
 
     # OIS: tìm trong mọi dòng của nhóm "Camera sau"
@@ -312,7 +315,8 @@ def extract_offer(url, html):
         has_5g = None
 
     # ---- 3.10 Pin, chip
-    battery = find(r"(\d[\d.]{3,6})\s*mAh", spec.get("Dung lượng pin"))
+    # Dấu chấm chỉ hợp lệ khi tách đúng 3 chữ số ("5.000"); "3.1490" (trang ghi sai) -> bỏ trống
+    battery = find(r"(?<![\d.,])(\d{1,2}\.\d{3}|\d{4,5})(?![\d.,])\s*mAh", spec.get("Dung lượng pin"))
     if battery:
         battery = battery.replace(".", "")
 

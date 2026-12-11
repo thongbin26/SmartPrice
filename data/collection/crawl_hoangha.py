@@ -1,6 +1,7 @@
 # Cào điện thoại từ Hoàng Hà Mobile
 # Chạy: uv run python data\collection\crawl_hoangha.py 25   (số 0 = cào hết)
 import json
+import os
 import pathlib
 import re
 import sys
@@ -13,7 +14,7 @@ from bs4 import BeautifulSoup
 from crawler_template import save_interim
 from smartprice.config import COLUMNS, FEATURES
 
-TODAY = date.today().isoformat()
+TODAY = os.environ.get("CRAWL_DATE") or date.today().isoformat()  # CRAWL_DATE=YYYY-MM-DD: doc lai raw da luu
 RAW = pathlib.Path("data/raw/hoangha") / TODAY
 HEADERS = {"User-Agent": "Mozilla/5.0 (SmartPrice student project)"}
 DELAY = 2.5
@@ -24,6 +25,19 @@ def find(pattern, text):
     if m:
         return m.group(1)
     return None
+
+
+def max_mp(text):
+    """Camera sau: lấy độ phân giải CAO NHẤT trong các ống kính (thường là camera chính).
+    Ổn định hơn tìm chữ "chính"/"góc rộng" vì mỗi trang ghi nhãn trước/sau con số khác nhau:
+    "50MP OIS (Chính) + 8MP", "200MP (góc rộng) + 10MP (tele)", "Siêu rộng 50MP Góc rộng 200 MP"."""
+    nums = re.findall(r"(\d+(?:[.,]\d+)?)\s*(?:\([^)]*\))?\s*(?:MP?(?![a-z])|\+)", text or "", re.I)   # "108M" (trang ghi thiếu P) cũng nhận
+    vals = [float(n.replace(",", ".")) for n in nums]
+    vals = [v for v in vals if 0 < v <= 250]
+    if not vals:
+        return None
+    best = max(vals)
+    return str(int(best)) if best.is_integer() else str(best)
 
 
 def to_gb(text):
@@ -84,6 +98,15 @@ def extract_offer(url, html):
         offers = offers[0] if offers else None
     if offers is None:
         offers = {}
+    # Hoàng Hà: "availability" trong JSON khớp với nút MUA NGAY (đã đối chiếu raw 04/12)
+    availability = str(offers.get("availability", ""))
+    if re.search(r"OutOfStock|Discontinued|SoldOut", availability):
+        return None, "hết hàng (ld+json)"
+    if re.search(r"PreOrder|BackOrder", availability):
+        return None, "đặt trước (chưa bán, giá có cọc)"
+    name = prod.get("name") or ""
+    if re.search(r"BHĐT|\bcũ\b|trưng bày|like new|\bdemo\b", name, re.I):
+        return None, "máy cũ / trưng bày / đã kích hoạt"
     price = offers.get("price")
     if not price or float(price) <= 0:
         if gone:
@@ -108,7 +131,16 @@ def extract_offer(url, html):
         return None
 
     slug = url.rstrip("/").split("/")[-1]
-    family = re.sub(r"(-\d+gb)?-\d+(gb|tb)$", "", slug)
+    # "-8-8gb-" = RAM "8+8GB" (RAM thật + RAM ảo) -> chỉ giữ RAM thật
+    #    Cắt khi tên có "8+8GB" hoặc số đó không phải số model (tránh cắt nhầm "Tiger 12 12GB")
+    family = slug
+    pname = prod.get("name") or ""
+    m = re.search(r"-(\d+)-\1gb-", slug)
+    if m:
+        head = pname.split("(")[0]
+        if re.search(r"(\d+)\s*\+\s*\1\s*GB", pname, re.I) or not re.search(rf"\b{m.group(1)}\b", head):
+            family = slug[:m.start()] + f"-{m.group(1)}gb-" + slug[m.end():]
+    family = re.sub(r"(-\d+gb)?-\d+(gb|tb)$", "", family)
 
     m = re.search(r"(\d+)\s*[x×]\s*(\d+)", spec("Độ phân giải") or "")
     if m:
@@ -122,12 +154,11 @@ def extract_offer(url, html):
         chip = re.sub(r"^Chip\s+|\s+dành cho Galaxy", "", chip, flags=re.I).strip()
 
     cam = spec("Độ phân giải camera", 0)
-    rear = find(r"chính[^\d]*(\d+)\s*MP", cam)
-    if rear is None:
-        rear = find(r"góc rộng[^\d]*(\d+)\s*MP", cam)
-    if rear is None:
-        rear = find(r"(\d+)\s*MP", cam)
-    front = find(r"(\d+)\s*MP", spec("Độ phân giải camera", 1))
+    rear = max_mp(cam)
+    front_text = spec("Độ phân giải camera", 1)
+    front = find(r"(\d+)\s*MP", front_text)
+    if front_text and cam and front_text.strip() == cam.strip():
+        front = None   # trang chép nhầm camera sau vào ô camera trước
     if rear == "0":
         rear = None
     if front == "0":
