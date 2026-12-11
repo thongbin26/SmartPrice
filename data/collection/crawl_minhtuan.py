@@ -1,28 +1,7 @@
-"""
-CÀO DỮ LIỆU ĐIỆN THOẠI TỪ MINH TUẤN MOBILE (minhtuanmobile.com)
-===============================================================
-
-Cách chạy (đứng ở thư mục gốc SmartPrice):
-    uv run python data\\collection\\crawl_minhtuan.py 25    -> chạy thử 25 URL
-    uv run python data\\collection\\crawl_minhtuan.py 0     -> chạy hết
-
-Chương trình làm 4 bước giống crawl_mediamart.py:
-    BƯỚC 1. Lấy danh sách URL điện thoại từ sitemap.
-    BƯỚC 2. Tải từng trang HTML về máy (lưu vào data/raw để không phải tải lại).
-    BƯỚC 3. Đọc trang HTML -> lấy giá + thông số -> tạo 1 dòng dữ liệu.
-    BƯỚC 4. Gộp dòng trùng rồi ghi ra data/interim/minhtuan.csv.
-
-Kiểm tra quyền thu thập (ngày 2026-12-10):
-    robots.txt chỉ chặn /cart/ /checkout/ /payment/ /account/... -> trang sản phẩm được phép cào.
-
-3 điều ĐẶC BIỆT của trang này (đã kiểm tra bằng tay, xem giải thích trong code):
-    1. Trường "availability" trong JSON KHÔNG đáng tin (máy đang bán vẫn ghi OutOfStock)
-       -> dùng nhãn "Sản phẩm ngừng kinh doanh" hiển thị trên trang.
-    2. Giá lấy từ ô giá hiển thị trên trang.
-    3. Bảng thông số dùng CHUNG cho mọi phiên bản (bản 256GB vẫn ghi 128GB)
-       -> RAM/ROM lấy từ TÊN sản phẩm.
-"""
-
+# Cào điện thoại từ Minh Tuấn Mobile
+# Chạy: uv run python data\collection\crawl_minhtuan.py 25   (số 0 = cào hết)
+# robots.txt chỉ chặn /cart/ /checkout/ /payment/ /account/... (kiểm tra 2026-12-10)
+# Lưu ý: availability trong ld+json không đáng tin; bảng thông số dùng chung mọi phiên bản nên RAM/ROM lấy từ tên
 import os
 import pathlib
 import re
@@ -33,30 +12,23 @@ from datetime import date
 import requests
 from bs4 import BeautifulSoup
 
-# Dùng lại các hàm phụ đã viết trong crawl_mediamart.py.
-# Quan trọng: 2 nguồn phải tạo mã model/variant theo CÙNG MỘT QUY TẮC (hàm model_slug)
-# thì khi hợp nhất, cùng một máy ở 2 cửa hàng mới có cùng variant_id.
+# dùng chung model_slug với MediaMart để cùng máy ra cùng variant_id
 from crawl_mediamart import detect_os, find, get_product, max_mp, model_slug, to_gb
 from crawler_template import save_interim
 from smartprice.config import COLUMNS, FEATURES
 
-
-# ============================================================
-# CẤU HÌNH
-# ============================================================
 TODAY = os.environ.get("CRAWL_DATE") or date.today().isoformat()  # CRAWL_DATE=YYYY-MM-DD: doc lai raw da luu
 RAW = pathlib.Path("data/raw/minhtuan") / TODAY
 HEADERS = {"User-Agent": "Mozilla/5.0 (SmartPrice student project)"}
 DELAY = 2.5
 
-# Chỉ dùng sitemap hàng mới; bỏ sitemap-hang-cu-* (hàng cũ)
+# chỉ sitemap hàng mới, bỏ sitemap-hang-cu-*
 SITEMAPS = [
     "https://minhtuanmobile.com/sitemap-product-apple.xml",
     "https://minhtuanmobile.com/sitemap-product-other.xml",
 ]
 
-# Sitemap trộn lẫn điện thoại, phụ kiện, laptop, đồng hồ...
-# URL được giữ nếu có tên hãng điện thoại (PHONE_WORDS) VÀ không có từ phụ kiện (NOT_PHONE_WORDS).
+# giữ URL có tên hãng điện thoại và không có từ phụ kiện
 PHONE_WORDS = [
     "/iphone-", "/samsung-galaxy-", "/galaxy-", "/xiaomi-", "/redmi-", "/poco-", "/oppo-", "/vivo-",
     "/realme-", "/honor-", "/nokia-", "/tecno-", "/infinix-", "/itel-", "/dien-thoai-", "/google-pixel",
@@ -72,8 +44,7 @@ NOT_PHONE_WORDS = [
 
 
 def is_phone_url(url):
-    """URL này có phải trang điện thoại không?"""
-    if "?" in url:                       # robots.txt: không gọi URL có dấu ?
+    if "?" in url:  # robots.txt: không gọi URL có dấu ?
         return False
     has_phone_word = False
     for w in PHONE_WORDS:
@@ -88,9 +59,6 @@ def is_phone_url(url):
     return True
 
 
-# ============================================================
-# BƯỚC 1: LẤY DANH SÁCH URL TỪ SITEMAP
-# ============================================================
 def load_urls():
     path = RAW / "phone_urls.txt"
     if path.exists():
@@ -110,11 +78,8 @@ def load_urls():
     return urls
 
 
-# ============================================================
-# BƯỚC 2: TẢI TRANG (có lưu lại)
-# ============================================================
 def download_page(url):
-    """Trả về (html, lý_do_lỗi). Thành công thì lý_do_lỗi = None."""
+    """Trả về (html, lý do lỗi). Trang đã tải thì đọc lại từ raw; trang 404 được đánh dấu để bỏ qua lần sau."""
     slug = url.rstrip("/").split("/")[-1]
     html_file = RAW / (slug + ".html")
     gone_file = RAW / (slug + ".404")
@@ -140,26 +105,13 @@ def download_page(url):
     return r.text, None
 
 
-# ============================================================
-# BƯỚC 3: ĐỌC 1 TRANG -> 1 DÒNG DỮ LIỆU
-# ============================================================
 def read_spec_table(soup):
-    """Đọc bảng thông số. Bảng có dạng:
-
-        | Màn Hình                      |   <- hàng tiêu đề nhóm (1 ô, colspan=2)
-        | Kích thước    | 6.7 inches    |   <- hàng nhãn | giá trị
-        | Độ phân giải  | 2796 x 1290   |
-        | Camera sau                    |
-        | Độ phân giải  | Chính 48 MP   |   <- cùng nhãn "Độ phân giải" nhưng khác nhóm!
-
-    Vì cùng một nhãn có thể xuất hiện ở nhiều nhóm, trả về 2 dict:
-        by_section: (tên nhóm viết thường, nhãn) -> giá trị
-        by_label:   nhãn -> giá trị (lần xuất hiện đầu tiên)
-    """
+    """Đọc bảng thông số chia nhóm (Màn hình, Camera sau...). Cùng nhãn có thể nằm ở nhiều nhóm
+    nên trả về 2 dict: (nhóm, nhãn) -> giá trị và nhãn -> giá trị đầu tiên."""
     by_section = {}
     by_label = {}
 
-    # tìm bảng có hàng tiêu đề nhóm (ô colspan=2)
+    # bảng thông số là bảng có hàng tiêu đề nhóm (colspan=2)
     table = None
     for t in soup.find_all("table"):
         if t.find("td", attrs={"colspan": "2"}):
@@ -171,11 +123,11 @@ def read_spec_table(soup):
     section = ""
     for tr in table.find_all("tr"):
         cells = tr.find_all("td")
-        if len(cells) == 1:                                  # hàng tiêu đề nhóm
+        if len(cells) == 1:
             section = cells[0].get_text(" ", strip=True)
-        elif len(cells) >= 2:                                # hàng nhãn | giá trị
+        elif len(cells) >= 2:
             label = cells[0].get_text(" ", strip=True)
-            value = cells[1].get_text(" ", strip=True).replace("\xa0", " ")   # \xa0 = dấu cách đặc biệt
+            value = cells[1].get_text(" ", strip=True).replace("\xa0", " ")
             by_section[(section.lower(), label)] = value
             if label not in by_label:
                 by_label[label] = value
@@ -183,28 +135,22 @@ def read_spec_table(soup):
 
 
 def get_shown_price(soup):
-    """Lấy giá bán hiển thị trên trang. Ô giá có dạng "40,990,000đ 46,990,000đ":
-    số đầu là giá bán, số sau là giá niêm yết bị gạch. Không thấy giá thì trả về None."""
+    # ô giá "40,990,000đ 46,990,000đ": số đầu là giá bán, số sau là giá gạch
     shown = ""
     for el in soup.select(".prodetail__price--buynow"):
-        if el.get_text(strip=True):          # có nhiều ô, một số ô rỗng (ẩn) -> lấy ô đầu tiên có chữ
+        if el.get_text(strip=True):
             shown = el.get_text(" ", strip=True)
             break
     m = re.search(r"(\d{1,3}(?:[.,]\d{3})+)\s*đ", shown)
     if not m:
         return None
-    digits = re.sub(r"\D", "", m.group(1))   # bỏ mọi ký tự không phải số: "40,990,000" -> "40990000"
+    digits = re.sub(r"\D", "", m.group(1))
     return int(digits)
 
 
 def get_ram_storage(name, spec):
-    """Lấy RAM và bộ nhớ trong (GB). Ưu tiên lấy từ TÊN vì bảng thông số dùng chung cho mọi phiên bản.
-
-    "Xiaomi Redmi Note 17 Pro 5G 6GB 256GB" -> 2 số: RAM = 6, ROM = 256
-    "iPhone 17 512GB - Chính hãng VN"       -> 1 số: ROM = 512, RAM lấy từ bảng
-    Tên không có số nào                     -> lấy cả 2 từ bảng
-    """
-    sizes = re.findall(r"(\d+)\s*(GB|TB)\b", name.split(" - ")[0], re.I)   # ví dụ [("6","GB"), ("256","GB")]
+    """Ưu tiên RAM/ROM từ tên sản phẩm; thiếu thì lấy từ bảng thông số."""
+    sizes = re.findall(r"(\d+)\s*(GB|TB)\b", name.split(" - ")[0], re.I)
     if len(sizes) >= 2:
         ram = to_gb(sizes[0][0] + sizes[0][1])
         storage = to_gb(sizes[-1][0] + sizes[-1][1])
@@ -218,19 +164,15 @@ def get_ram_storage(name, spec):
 
 
 def extract_offer(url, html):
-    """Đọc 1 trang sản phẩm. Trả về (row, None) nếu hợp lệ, hoặc (None, lý_do_bỏ)."""
     soup = BeautifulSoup(html, "html.parser")
 
-    # ---- 3.1 Khối JSON "Product" (tên, hãng)
     product = get_product(soup)
     if product is None:
         return None, "không có ld+json Product"
 
-    # ---- 3.2 Còn bán không? Giá bao nhiêu?
-    # KHÔNG dùng "availability" trong JSON (sai). Trang nào ngừng bán sẽ có khối .prodetail__price--stopsell
+    # còn bán: không có nhãn ngừng KD và có nút Mua ngay
     if soup.select_one(".prodetail__price--stopsell"):
         return None, "ngừng kinh doanh"
-    # Không có nút "Mua ngay" = chưa bán được (đặt trước / hết hàng)
     if not soup.select_one(".btn-pdetail-muangay"):
         return None, "không có nút Mua ngay (đặt trước / hết hàng)"
     price = get_shown_price(soup)
@@ -239,20 +181,18 @@ def extract_offer(url, html):
     if price <= 0:
         return None, "giá <= 0"
 
-    # ---- 3.3 Tên; loại sản phẩm không phải điện thoại / máy cũ
+    # bỏ tablet, đồng hồ, laptop và máy cũ
     name = (product.get("name") or "").strip()
-    if re.search(r"ipad|watch|\btab\b|\bpad\b|buds|laptop|macbook", name, re.I):   # "\bpad\b": HONOR Pad, Redmi Pad
+    if re.search(r"ipad|watch|\btab\b|\bpad\b|buds|laptop|macbook", name, re.I):
         return None, "không phải điện thoại"
     if re.search(r"\bcũ\b|like new|trưng bày|99%", name, re.I):
         return None, "máy cũ / trưng bày"
 
-    # ---- 3.4 Bảng thông số
     by_section, spec = read_spec_table(soup)
     if len(spec) == 0:
         return None, "không có bảng thông số"
 
     def in_section(section, label):
-        """Lấy giá trị của nhãn trong một nhóm. Ví dụ in_section("camera sau", "Độ phân giải")."""
         for (sec_name, lab), value in by_section.items():
             if section in sec_name and lab == label:
                 return value
@@ -263,13 +203,13 @@ def extract_offer(url, html):
         brand = brand.get("name")
     brand = (brand or "").strip() or None
 
-    # ---- 3.5 RAM / ROM; loại máy "cục gạch"
+    # bỏ máy phổ thông (RAM < 1GB)
     ram, storage = get_ram_storage(name, spec)
     if ram is not None and ram < 1:
         return None, "máy phổ thông (RAM < 1GB)"
 
-    # ---- 3.6 Mã định danh (cùng quy tắc với MediaMart)
-    family = model_slug(name.split(" - ")[0], brand)      # bỏ đuôi "- Chính hãng VN A"
+    # family = model; variant = model + RAM + ROM
+    family = model_slug(name.split(" - ")[0], brand)
     parts = [family]
     if ram is not None:
         parts.append(str(ram))
@@ -277,7 +217,6 @@ def extract_offer(url, html):
         parts.append(str(storage))
     variant = "-".join(parts)
 
-    # ---- 3.7 Màn hình
     m = re.search(r"(\d{3,4})\s*[x×]\s*(\d{3,4})", in_section("màn hình", "Độ phân giải") or "")
     if m:
         a, b = int(m.group(1)), int(m.group(2))
@@ -285,17 +224,16 @@ def extract_offer(url, html):
     else:
         res_w, res_h = None, None
 
-    # Bắt buộc có đơn vị inch/" (có trang ghi nhầm "Dài 166.89 mm" của thân máy vào ô này)
+    # bắt buộc có đơn vị inch (có trang ghi nhầm chiều dài thân máy vào ô này)
     screen_size = find(r"(\d+(?:[.,]\d+)?)\s*(?:inch|\"|”|'')", in_section("màn hình", "Kích thước"))
     if screen_size:
         screen_size = screen_size.replace(",", ".")
 
-    # ---- 3.8 Camera
     rear_text = in_section("camera sau", "Độ phân giải")
     rear = max_mp(rear_text)
     front = find(r"(\d+(?:[.,]\d+)?)\s*MP", in_section("camera trước", "Độ phân giải"))
 
-    # OIS: tìm trong mọi dòng của nhóm "Camera sau"
+    # OIS: thấy chữ OIS trong nhóm Camera sau thì = 1, không thấy thì để trống
     camera_text = ""
     for (sec_name, lab), value in by_section.items():
         if "camera sau" in sec_name:
@@ -305,8 +243,7 @@ def extract_offer(url, html):
     else:
         has_ois = None
 
-    # ---- 3.9 5G
-    network = spec.get("Mạng di động")          # ví dụ "2G, 3G, 4G, 5G"
+    network = spec.get("Mạng di động")
     if network:
         has_5g = 1 if "5G" in network.upper() else 0
     elif re.search(r"\b5G\b", name, re.I):
@@ -314,18 +251,15 @@ def extract_offer(url, html):
     else:
         has_5g = None
 
-    # ---- 3.10 Pin, chip
-    # Dấu chấm chỉ hợp lệ khi tách đúng 3 chữ số ("5.000"); "3.1490" (trang ghi sai) -> bỏ trống
     battery = find(r"(?<![\d.,])(\d{1,2}\.\d{3}|\d{4,5})(?![\d.,])\s*mAh", spec.get("Dung lượng pin"))
     if battery:
         battery = battery.replace(".", "")
 
     chipset = spec.get("Chip xử lý (CPU)") or ""
-    chipset = re.sub(r"[®™]", "", chipset).strip()          # "Snapdragon® 8" -> "Snapdragon 8"
+    chipset = re.sub(r"[®™]", "", chipset).strip()
     if chipset == "":
         chipset = None
 
-    # ---- 3.11 Ghép thành 1 dòng
     row = dict.fromkeys(COLUMNS)
     row["offer_id"] = "minhtuan__" + variant
     row["model_family_id"] = family
@@ -343,18 +277,18 @@ def extract_offer(url, html):
     row["rear_camera_mp"] = rear
     row["front_camera_mp"] = front
     row["battery_mah"] = battery
-    row["charging_watt"] = find(r"(\d{2,3})\s*W", spec.get("Hỗ trợ sạc tối đa"))   # "45W" -> "45"
+    row["charging_watt"] = find(r"(\d{2,3})\s*W", spec.get("Hỗ trợ sạc tối đa"))
     row["has_5g"] = has_5g
     row["has_ois"] = has_ois
     row["is_foldable"] = 1 if re.search(r"fold|flip", name, re.I) else 0
     row["os"] = detect_os(spec.get("Hệ điều hành") or "", brand)
-    row["release_year"] = find(r"(20\d{2})", spec.get("Thời điểm ra mắt"))         # "09/2023" -> "2023"
+    row["release_year"] = find(r"(20\d{2})", spec.get("Thời điểm ra mắt"))
     row["retailer"] = "minhtuan"
     row["collected_at"] = TODAY
     row["source_url"] = url
     row["sale_price_vnd"] = price
 
-    # ---- 3.12 Cần ít nhất 8 cột feature có giá trị
+    # bỏ dòng có quá ít thông số
     filled = 0
     for col in FEATURES:
         if row[col] not in (None, ""):
@@ -364,11 +298,7 @@ def extract_offer(url, html):
     return row, None
 
 
-# ============================================================
-# BƯỚC 4: CHƯƠNG TRÌNH CHÍNH
-# ============================================================
 def print_summary(rows, skipped, duplicates):
-    """In thống kê để điền vào source_log."""
     print(f"\nhợp lệ: {len(rows)} | trùng đã gộp: {duplicates} | bỏ qua: {len(skipped)}")
 
     reasons = {}
@@ -396,7 +326,7 @@ def main():
 
     RAW.mkdir(parents=True, exist_ok=True)
 
-    # BƯỚC 1
+    # chạy thử: lấy n URL rải đều trong danh sách
     urls = load_urls()
     if n > 0:
         step = max(1, len(urls) // n)
@@ -411,20 +341,19 @@ def main():
         slug = url.rstrip("/").split("/")[-1]
         progress = f"[{i}/{len(urls)}] {slug}"
 
-        # BƯỚC 2
         html, error = download_page(url)
         if error:
             skipped.append((url, error))
             print(f"{progress}: BỎ - {error}")
             continue
 
-        # BƯỚC 3
         row, why = extract_offer(url, html)
         if row is None:
             skipped.append((url, why))
             print(f"{progress}: BỎ - {why}")
             continue
 
+        # cùng variant -> giữ giá thấp nhất
         vid = row["variant_id"]
         if vid in best:
             duplicates += 1
@@ -435,7 +364,6 @@ def main():
             best[vid] = row
             print(f"{progress}: OK -> {vid}")
 
-    # BƯỚC 4
     rows = list(best.values())
     print_summary(rows, skipped, duplicates)
 
