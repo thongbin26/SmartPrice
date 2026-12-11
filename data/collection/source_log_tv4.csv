@@ -1,0 +1,5 @@
+﻿retailer,source_url,checked_on,permission_status,method,products_found,unique_variants,valid_rows,missing_notes,issues,owner
+FPT Shop,https://fptshop.com.vn/sitemap.xml,2026-12-11,allowed_via_sitemap,requests+bs4+jsonld,219,30,30,ram_gb:17%; storage_gb:3%; screen_size:7%; screen_type:7%; resolution_width:37%; resolution_height:37%; refresh_rate:17%; rear_camera_mp:13%,none,TV4
+FPT Shop,https://fptshop.com.vn/sitemap.xml,2026-12-11,allowed_via_sitemap,requests+bs4+jsonld,219,100,100,chipset:6%; ram_gb:15%; storage_gb:6%; screen_size:2%; screen_type:7%; resolution_width:34%; resolution_height:34%; refresh_rate:15%,none,TV4
+FPT Shop,https://fptshop.com.vn/sitemap.xml,2026-12-11,allowed_via_sitemap,requests+bs4+jsonld,219,134,134,chipset:8%; ram_gb:16%; storage_gb:7%; screen_size:2%; screen_type:10%; resolution_width:35%; resolution_height:35%; refresh_rate:17%,none,TV4
+Di Động Việt,https://didongviet.vn/sitemap.xml,2026-12-11,allowed_via_sitemap,requests+bs4+jsonld,751,300,300,chipset:17%; ram_gb:77%; storage_gb:2%; screen_size:14%; screen_type:20%; resolution_width:46%; resolution_height:46%; refresh_rate:35%,none,TV4
