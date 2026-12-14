@@ -162,6 +162,9 @@ def parse_product_page(url, lastmod=""):
     if isinstance(brand, list):
         brand = brand[0] if brand else ""
     brand = str(brand).strip()
+    if not brand and model_name_clean:
+        first_word = model_name_clean.split()[0]
+        brand = "Apple" if first_word.lower() == "iphone" else first_word
 
     chipset = ""
     for key_chip in ["chip xử lý (cpu)", "chip xử lý", "vi xử lý", "cpu", "chip"]:
@@ -178,6 +181,12 @@ def parse_product_page(url, lastmod=""):
             ram_gb = int(m_ram.group(1))
 
     storage_gb = parse_storage(specs.get("dung lượng lưu trữ", ""))
+    if storage_gb == "":
+        m_rom = re.search(r"\b\d+\s*GB\s*/\s*(\d+\s*(?:GB|TB))\b", model_name_clean, re.I)
+        if not m_rom:
+            m_rom = re.search(r"\b(64|128|256|512)\s*GB\b|\b(1|2)\s*TB\b", model_name_clean, re.I)
+        if m_rom:
+            storage_gb = parse_storage(m_rom.group(0))
 
     # Màn hình 
     cong_nghe_mh = specs.get("công nghệ màn hình", "")
@@ -213,14 +222,18 @@ def parse_product_page(url, lastmod=""):
 
     # Kết nối, OS, Năm ra mắt
     mang_di_dong = specs.get("mạng di động", "")
-    has_5g = 1 if ("5g" in model_name_clean.lower() or "5g" in mang_di_dong.lower()) else 0
+    text_5g_check = f"{model_name_clean} {mang_di_dong}".lower()
+    if "5g" in text_5g_check:
+        has_5g = 1
+    elif any(k in mang_di_dong.lower() for k in ["4g", "3g", "2g", "không hỗ trợ"]):
+        has_5g = 0
+    else:
+        has_5g = ""
     is_foldable = 1 if any(w in model_name_clean.lower() for w in ["fold", "flip", "gập"]) else 0
     os_name = parse_os(specs.get("hệ điều hành", ""))
 
     thoi_diem_ra_mat = specs.get("thời điểm ra mắt", "")
     yr_match = re.search(r"(202\d)", thoi_diem_ra_mat)
-    if not yr_match and lastmod:
-        yr_match = re.search(r"(202\d)", lastmod)
     release_year = int(yr_match.group(1)) if yr_match else ""
 
     # Tạo ID chuẩn canonical

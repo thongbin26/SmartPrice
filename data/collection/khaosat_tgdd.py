@@ -7,7 +7,7 @@ import requests
 
 HEADERS = {"User-Agent": "Mozilla/5.0"}
 URL_MUC_LUC = "https://www.thegioididong.com/newsitemap/sitemap-product"
-NAM = ("2025-","2026-")
+NAM = ("2024-","2025-","2026-")
 CRAWLER_DELAY = 5
 
 def download_text(url):
