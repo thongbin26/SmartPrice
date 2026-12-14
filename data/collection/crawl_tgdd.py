@@ -1,103 +1,107 @@
+from __future__ import annotations
+import argparse
 import csv
+import glob
 import json
-import os
 import re
 import time
 import unicodedata
 from datetime import datetime
+from pathlib import Path
 import requests
 from bs4 import BeautifulSoup
 
+from smartprice.config import COLUMNS, FEATURES
+
 HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                  "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    "Accept-Language": "vi-VN,vi;q=0.9",
 }
-INPUT_CSV = "data/raw/thegioididong/dtdd_url_2026-12-04.csv"
-RAW_OUT_CSV = f"data/raw/thegioididong/tgdd_raw_{datetime.now().strftime('%Y-%m-%d')}.csv"
-INTERIM_OUT_CSV = "data/interim/thegioididong.csv"
-FAILED_OUT_CSV = "data/raw/thegioididong/failed_urls_tgdd.csv"
-DELAY = 5
+MIN_DELAY = 5.0  
 
-SCHEMA_COLS = [
-    "offer_id", "model_family_id", "variant_id", "model_name", "brand",
-    "chipset", "ram_gb", "storage_gb", "screen_size", "screen_type",
-    "resolution_width", "resolution_height", "refresh_rate", "rear_camera_mp",
-    "front_camera_mp", "battery_mah", "charging_watt", "has_5g", "has_ois",
-    "is_foldable", "os", "release_year", "retailer", "collected_at",
-    "source_url", "sale_price_vnd"
-]
 
-def to_slug(text):
+def to_slug(text: str) -> str:
     if not text:
         return ""
-    text = unicodedata.normalize("NFD", text)
+    text = unicodedata.normalize("NFD", str(text))
     text = "".join(c for c in text if unicodedata.category(c) != "Mn")
     text = text.lower().replace("đ", "d")
-    text = re.sub(r"[^a-z0-9]+", "-", text).strip("-")
-    return text
+    return re.sub(r"[^a-z0-9]+", "-", text).strip("-")
 
-def extract_number(text, is_float=False):
+
+def extract_pos_number(text: str, *, is_float: bool = False):
     if not text:
         return ""
-    match = re.search(r"\d+(?:\.\d+)?", str(text).replace(",", "."))
-    if not match:
+    m = re.search(r"\d+(?:[.,]\d+)?", str(text))
+    if not m:
         return ""
-    val = float(match.group())
-    return val if is_float else int(val)
+    val = float(m.group().replace(",", "."))
+    if val <= 0:
+        return ""
+    return round(val, 2) if is_float else int(val)
 
-def parse_storage(text):
+
+def parse_storage(text: str):
     if not text:
         return ""
-    num = extract_number(text, is_float=True)
+    num = extract_pos_number(text, is_float=True)
     if num == "":
         return ""
     if "tb" in str(text).lower():
-        return int(num * 1024)
-    return int(num)
+        return int(round(num * 1024))
+    return int(round(num))
 
-def parse_resolution(text):
-    """Tách chiều rộng và chiều cao từ chuỗi độ phân giải (vd: 1080 x 2340 Pixels -> 1080, 2340)"""
+
+def parse_resolution(text: str):
     if not text:
         return "", ""
-    m = re.search(r"(\d{3,4})\s*[xX×]\s*(\d{3,4})", text)
+    m = re.search(r"(\d{3,4})\s*[xX×]\s*(\d{3,4})", str(text))
     if m:
         w, h = int(m.group(1)), int(m.group(2))
-        return (min(w, h), max(w, h))
+        if w > 0 and h > 0:
+            return min(w, h), max(w, h)
     return "", ""
 
-def parse_screen_type(text):
+
+def parse_screen_type(text: str) -> str:
     if not text:
         return ""
-    for st in ["Dynamic AMOLED 2X", "Super AMOLED", "LTPO AMOLED", "AMOLED", "OLED", "IPS LCD", "PLS LCD", "TFT LCD", "LCD"]:
-        if st.lower() in text.lower():
+    low = str(text).lower()
+    for st in [
+        "Dynamic AMOLED 2X", "Super AMOLED", "LTPO AMOLED",
+        "AMOLED", "OLED", "IPS LCD", "PLS LCD", "TFT LCD", "LCD",
+    ]:
+        if st.lower() in low:
             return st
     return ""
 
-def parse_os(text):
+
+def parse_os(text: str) -> str:
     if not text:
         return ""
-    low = text.lower()
+    low = str(text).lower()
     if "android" in low:
         return "Android"
     if "ios" in low:
         return "iOS"
-    return text.split()[0]
+    return str(text).split()[0]
 
-def parse_product_page(url, lastmod=""):
+
+def parse_product_page(url: str, delay: float, collected_at: str):
     resp = None
-    for attempt in range(1, 4):  # Thử tối đa 3 lần nếu lỗi mạng
-        time.sleep(DELAY * attempt)
+    for attempt in range(1, 4):
+        time.sleep(delay * attempt)
         try:
             resp = requests.get(url, headers=HEADERS, timeout=25)
             if resp.status_code == 200:
                 break
-            elif resp.status_code in (429, 503):
-                print(f"  -> Server bận ({resp.status_code}), thử lại lần {attempt}...")
+            if resp.status_code in (429, 503):
+                print(f"  -> Busy ({resp.status_code}), retry {attempt}/3...")
                 continue
-            else:
-                print(f"  -> Bỏ qua (HTTP {resp.status_code})")
-                return None, None, "http_error"
-        except requests.RequestException as e:
-            print(f"  -> Lỗi mạng lần {attempt}: {e}")
+            return None, None, f"http_{resp.status_code}"
+        except requests.RequestException as exc:
+            print(f"  -> Network error {attempt}/3: {exc}")
             if attempt == 3:
                 return None, None, "network_error"
 
@@ -105,41 +109,34 @@ def parse_product_page(url, lastmod=""):
         return None, None, "http_error"
 
     soup = BeautifulSoup(resp.text, "html.parser")
-
-    # 1. Lấy tên sản phẩm
     h1 = soup.find("h1")
     if not h1:
-        return None, None, "no_price"
+        return None, None, "no_title"
     model_name = h1.get_text(strip=True)
     model_name_clean = re.sub(r"^Điện thoại\s+", "", model_name, flags=re.IGNORECASE).strip()
 
-    # Loại bỏ các máy đã ngừng kinh doanh / sắp về
     page_text = soup.get_text(" ", strip=True).lower()
     if any(kw in page_text for kw in ["ngừng kinh doanh", "sản phẩm ngừng kinh doanh", "hàng sắp về"]):
-        print(f"  -> Bỏ qua (Ngừng kinh doanh / Sắp về): {model_name_clean}")
-        return None, None, "no_price"
+        return None, None, "discontinued"
 
-    # 2. Lấy giá bán công khai
     sale_price_vnd = ""
     price_tag = soup.select_one("span.text-24.font-700.text-red-5, .box-price-present, .bs_price strong")
     if price_tag:
         digits = re.sub(r"[^\d]", "", price_tag.get_text())
-        if digits:
+        if digits and int(digits) >= 500000:
             sale_price_vnd = int(digits)
 
     if not sale_price_vnd:
         for s in soup.find_all("script", type="application/ld+json"):
             m = re.search(r'"price"\s*:\s*"?(\d+)"?', s.text)
-            if m:
+            if m and int(m.group(1)) >= 500000:
                 sale_price_vnd = int(m.group(1))
                 break
 
-    if not sale_price_vnd or sale_price_vnd <= 0:
-        print(f"  -> Không có giá bán hợp lệ ({model_name_clean})")
+    if not sale_price_vnd:
         return None, None, "no_price"
 
-    # 3. Thông số kỹ thuật
-    specs = {}
+    specs: dict[str, str] = {}
     for li in soup.select("li.flex"):
         text = li.get_text(" ", strip=True)
         if ":" in text:
@@ -159,9 +156,9 @@ def parse_product_page(url, lastmod=""):
                     break
         except Exception:
             pass
-    if isinstance(brand, list):
-        brand = brand[0] if brand else ""
     brand = str(brand).strip()
+    if brand.lower() in ("iphone (apple)", "iphone"):
+        brand = "Apple"
     if not brand and model_name_clean:
         first_word = model_name_clean.split()[0]
         brand = "Apple" if first_word.lower() == "iphone" else first_word
@@ -172,12 +169,12 @@ def parse_product_page(url, lastmod=""):
             chipset = specs[key_chip]
             break
 
-    ram_gb = extract_number(specs.get("ram", ""))
+    ram_gb = extract_pos_number(specs.get("ram", ""))
     if ram_gb == "":
         m_ram = re.search(r"\b(\d+)\s*GB\s*/\s*\d+\s*(?:GB|TB)\b", model_name_clean, re.I)
         if not m_ram:
             m_ram = re.search(r"\bRAM\s*(\d+)\s*GB\b", model_name_clean, re.I)
-        if m_ram:
+        if m_ram and int(m_ram.group(1)) > 0:
             ram_gb = int(m_ram.group(1))
 
     storage_gb = parse_storage(specs.get("dung lượng lưu trữ", ""))
@@ -188,57 +185,61 @@ def parse_product_page(url, lastmod=""):
         if m_rom:
             storage_gb = parse_storage(m_rom.group(0))
 
-    # Màn hình 
-    cong_nghe_mh = specs.get("công nghệ màn hình", "")
-    do_phan_giai_mh = specs.get("độ phân giải màn hình", "")
+    screen_type = parse_screen_type(specs.get("công nghệ màn hình", ""))
+    res_w, res_h = parse_resolution(specs.get("độ phân giải màn hình", ""))
     man_hinh_rong = specs.get("màn hình rộng", "")
+    screen_size = extract_pos_number(man_hinh_rong, is_float=True)
+    if screen_size != "" and not (3.0 <= float(screen_size) <= 12.0):
+        screen_size = ""
+    hz_match = re.search(r"(\d{2,3})\s*Hz", man_hinh_rong, re.I)
+    refresh_rate = int(hz_match.group(1)) if hz_match and int(hz_match.group(1)) > 0 else ""
 
-    screen_type = parse_screen_type(cong_nghe_mh)
-    res_w, res_h = parse_resolution(do_phan_giai_mh)
-    screen_size = extract_number(man_hinh_rong, is_float=True)
-    hz_match = re.search(r"(\d+)\s*Hz", man_hinh_rong, re.I)
-    refresh_rate = int(hz_match.group(1)) if hz_match else ""
-
-    # Camera 
-    cam_sau_str = specs.get("độ phân giải camera sau", "")
-    cam_truoc_str = specs.get("độ phân giải camera trước", "")
+    rear_camera_mp = extract_pos_number(specs.get("độ phân giải camera sau", ""))
+    front_camera_mp = extract_pos_number(specs.get("độ phân giải camera trước", ""))
     tinh_nang_cam = specs.get("tính năng camera sau", "")
-    rear_camera_mp = extract_number(cam_sau_str)
-    front_camera_mp = extract_number(cam_truoc_str)
-    has_ois = 1 if ("chống rung quang học" in tinh_nang_cam.lower() or "ois" in tinh_nang_cam.lower()) else (0 if tinh_nang_cam else "")
+    has_ois = (
+        1 if ("chống rung quang học" in tinh_nang_cam.lower() or "ois" in tinh_nang_cam.lower())
+        else (0 if tinh_nang_cam else "")
+    )
 
     pin_sac = specs.get("pin, sạc", "")
-    battery_mah = extract_number(specs.get("dung lượng pin", ""))
+    battery_mah = extract_pos_number(specs.get("dung lượng pin", ""))
     if battery_mah == "" and pin_sac:
         m_pin = re.search(r"(\d{4,5})\s*mAh", pin_sac, re.I)
         if m_pin:
             battery_mah = int(m_pin.group(1))
 
-    charging_watt = extract_number(specs.get("hỗ trợ sạc tối đa", ""))
+    charging_watt = extract_pos_number(specs.get("hỗ trợ sạc tối đa", ""))
     if charging_watt == "" and pin_sac:
         m_sac = re.search(r"(\d+)\s*W", pin_sac, re.I)
-        if m_sac:
+        if m_sac and int(m_sac.group(1)) > 0:
             charging_watt = int(m_sac.group(1))
 
-    # Kết nối, OS, Năm ra mắt
     mang_di_dong = specs.get("mạng di động", "")
-    text_5g_check = f"{model_name_clean} {mang_di_dong}".lower()
-    if "5g" in text_5g_check:
+    text_5g = f"{model_name_clean} {mang_di_dong}".lower()
+    if "5g" in text_5g:
         has_5g = 1
     elif any(k in mang_di_dong.lower() for k in ["4g", "3g", "2g", "không hỗ trợ"]):
         has_5g = 0
     else:
         has_5g = ""
+
     is_foldable = 1 if any(w in model_name_clean.lower() for w in ["fold", "flip", "gập"]) else 0
     os_name = parse_os(specs.get("hệ điều hành", ""))
 
-    thoi_diem_ra_mat = specs.get("thời điểm ra mắt", "")
-    yr_match = re.search(r"(202\d)", thoi_diem_ra_mat)
-    release_year = int(yr_match.group(1)) if yr_match else ""
+    thoi_diem = specs.get("thời điểm ra mắt", "")
+    yr_match = re.search(r"(20\d{2})", thoi_diem)
+    cur_year = int(collected_at[:4])
+    release_year = ""
+    if yr_match:
+        yr_val = int(yr_match.group(1))
+        if 1990 <= yr_val <= cur_year:
+            release_year = yr_val
 
-    # Tạo ID chuẩn canonical
     base_name = re.sub(r"\b\d+\s*(GB|TB)(/\d+\s*(GB|TB))?\b", "", model_name_clean, flags=re.I).strip()
     family_slug = to_slug(f"{brand}-{base_name}" if not base_name.lower().startswith(brand.lower()) else base_name)
+    if not family_slug:
+        return None, None, "bad_slug"
     if ram_gb != "" and storage_gb != "":
         variant_slug = f"{family_slug}-{ram_gb}-{storage_gb}"
     elif storage_gb != "":
@@ -271,98 +272,95 @@ def parse_product_page(url, lastmod=""):
         "os": os_name,
         "release_year": release_year,
         "retailer": "The Gioi Di Dong",
-        "collected_at": datetime.now().strftime("%Y-%m-%d"),
+        "collected_at": collected_at,
         "source_url": url,
         "sale_price_vnd": sale_price_vnd,
     }
+    observed_features = sum(1 for col in FEATURES if interim_row[col] != "")
+    if observed_features < 5:
+        return None, None, "too_few_features"
 
     raw_row = {
         "url": url,
         "model_name": model_name,
         "sale_price_vnd": sale_price_vnd,
-        "raw_specs_json": json.dumps(specs, ensure_ascii=False)
+        "raw_specs_json": json.dumps(specs, ensure_ascii=False),
     }
-
     return interim_row, raw_row, "ok"
 
-def main():
-    os.makedirs("data/raw/thegioididong", exist_ok=True)
-    os.makedirs("data/interim", exist_ok=True)
 
-    with open(INPUT_CSV, "r", encoding="utf-8-sig") as f:
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--input", type=Path, default=None, help="Input URL CSV from survey_tgdd.py")
+    parser.add_argument("--limit", type=int, default=0, help="Max URLs to crawl (0 = all)")
+    parser.add_argument("--delay", type=float, default=MIN_DELAY, help="Crawl delay in seconds (min 5s)")
+    args = parser.parse_args()
+
+    delay = max(args.delay, MIN_DELAY)
+    if args.input is None:
+        files = sorted(glob.glob("data/raw/thegioididong/dtdd_urls_*.csv"))
+        if not files:
+            raise SystemExit("Run survey_tgdd.py first to generate URL list.")
+        input_path = Path(files[-1])
+    else:
+        input_path = args.input
+
+    today = datetime.now().strftime("%Y-%m-%d")
+    raw_dir = Path("data/raw/thegioididong")
+    interim_dir = Path("data/interim")
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    interim_dir.mkdir(parents=True, exist_ok=True)
+
+    with input_path.open("r", encoding="utf-8-sig") as f:
         rows_in = list(csv.DictReader(f))
+    if args.limit > 0:
+        rows_in = rows_in[: args.limit]
 
-    rows_to_crawl = rows_in
-    print(f"Bắt đầu cào {len(rows_to_crawl)} sản phẩm...")
+    print(f"Crawling {len(rows_in)} TGDD URLs (delay={delay}s)...")
+    interim_rows, raw_rows, failed_rows = [], [], []
+    seen_offers: set[str] = set()
+    stats: dict[str, int] = {"total": len(rows_in), "ok": 0, "dup": 0, "skipped": 0, "error": 0}
 
-    interim_results = []
-    raw_results = []
-    seen_offers = set()
-    failed_urls = []
-
-    stats = {
-        "tong_url": len(rows_to_crawl),
-        "hop_le": 0,
-        "trung_id": 0,
-        "khong_co_gia": 0,
-        "loi_http": 0,
-        "loi_mang": 0,
-    }
-    start_time = time.time()
-
-    for idx, r in enumerate(rows_to_crawl, 1):
+    for idx, r in enumerate(rows_in, start=1):
         url = r["url"]
-        lastmod = r.get("lastmod", "")
-        print(f"[{idx}/{len(rows_to_crawl)}] Đang xử lý: {url}")
-        interim_row, raw_row, status = parse_product_page(url, lastmod)
-
-        if status == "network_error":
-            stats["loi_mang"] += 1
-            failed_urls.append(r)
-        elif status == "http_error":
-            stats["loi_http"] += 1
-        elif status == "no_price" or interim_row is None:
-            stats["khong_co_gia"] += 1
-        elif interim_row["offer_id"] in seen_offers:
-            stats["trung_id"] += 1
-            print(f"  -> Bỏ qua (Trùng offer_id: {interim_row['offer_id']})")
+        interim_row, raw_row, status = parse_product_page(url, delay=delay, collected_at=today)
+        if status == "ok" and interim_row is not None:
+            if interim_row["offer_id"] in seen_offers:
+                stats["dup"] += 1
+            else:
+                seen_offers.add(interim_row["offer_id"])
+                interim_rows.append(interim_row)
+                raw_rows.append(raw_row)
+                stats["ok"] += 1
+                print(f"[{idx}/{len(rows_in)}] OK: {interim_row['model_name']} | {interim_row['sale_price_vnd']:,} VND")
+        elif status in ("network_error",) or status.startswith("http_"):
+            stats["error"] += 1
+            failed_rows.append({**r, "reason": status})
+            print(f"[{idx}/{len(rows_in)}] ERR ({status}): {url}")
         else:
-            seen_offers.add(interim_row["offer_id"])
-            interim_results.append(interim_row)
-            raw_results.append(raw_row)
-            stats["hop_le"] += 1
-            print(f"  => OK: {interim_row['model_name']} | Giá: {interim_row['sale_price_vnd']:,}đ | RAM/ROM: {interim_row['ram_gb']}/{interim_row['storage_gb']}GB")
+            stats["skipped"] += 1
+            print(f"[{idx}/{len(rows_in)}] SKIP ({status}): {url}")
 
-    with open(RAW_OUT_CSV, "w", newline="", encoding="utf-8-sig") as f:
-        writer = csv.DictWriter(f, fieldnames=["url", "model_name", "sale_price_vnd", "raw_specs_json"])
-        writer.writeheader()
-        writer.writerows(raw_results)
+    raw_out = raw_dir / f"tgdd_raw_{today}.csv"
+    with raw_out.open("w", newline="", encoding="utf-8-sig") as f:
+        w = csv.DictWriter(f, fieldnames=["url", "model_name", "sale_price_vnd", "raw_specs_json"])
+        w.writeheader()
+        w.writerows(raw_rows)
 
-    with open(INTERIM_OUT_CSV, "w", newline="", encoding="utf-8-sig") as f:
-        writer = csv.DictWriter(f, fieldnames=SCHEMA_COLS)
-        writer.writeheader()
-        writer.writerows(interim_results)
+    interim_out = interim_dir / "thegioididong.csv"
+    with interim_out.open("w", newline="", encoding="utf-8-sig") as f:
+        w = csv.DictWriter(f, fieldnames=COLUMNS)
+        w.writeheader()
+        w.writerows(interim_rows)
 
-    if failed_urls:
-        with open(FAILED_OUT_CSV, "w", newline="", encoding="utf-8-sig") as f:
-            writer = csv.DictWriter(f, fieldnames=["url", "lastmod", "nguon_sitemap"])
-            writer.writeheader()
-            writer.writerows(failed_urls)
+    if failed_rows:
+        with (raw_dir / f"failed_urls_tgdd_{today}.csv").open("w", newline="", encoding="utf-8-sig") as f:
+            w = csv.DictWriter(f, fieldnames=list(failed_rows[0].keys()))
+            w.writeheader()
+            w.writerows(failed_rows)
 
-    elapsed_min = round((time.time() - start_time) / 60, 2)
+    print(f"Done TGDD: {stats} -> {interim_out}")
 
-    print(f"\nHoàn tất! Đã lưu {len(interim_results)} dòng hợp lệ vào {INTERIM_OUT_CSV}")
-    print("\n" + "=" * 45)
-    print("BẢNG TỔNG KẾT CHO SOURCE_LOG_TEMPLATE.CSV")
-    print("=" * 45)
-    print(f"- Tổng URL đã quét        : {stats['tong_url']}")
-    print(f"- Số dòng hợp lệ (lưu CSV): {stats['hop_le']}")
-    print(f"- Bỏ qua do ngừng KD/0 giá: {stats['khong_co_gia']}")
-    print(f"- Bỏ qua do trùng ID      : {stats['trung_id']}")
-    print(f"- Lỗi HTTP (404/403...)   : {stats['loi_http']}")
-    print(f"- Lỗi mạng (network_error): {stats['loi_mang']}")
-    print(f"- Thời gian chạy          : {elapsed_min} phút")
-    print("=" * 45)
 
 if __name__ == "__main__":
     main()

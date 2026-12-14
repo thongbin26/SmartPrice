@@ -1,93 +1,83 @@
+from __future__ import annotations
+import argparse
 import csv
 import glob
 import json
-import os
 import re
 import time
 import unicodedata
 from datetime import datetime
+from pathlib import Path
 import requests
 from bs4 import BeautifulSoup
 
+from smartprice.config import COLUMNS, FEATURES
+
 HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                  "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
     "Accept-Language": "vi-VN,vi;q=0.9",
 }
-
-URL_FILES = sorted(glob.glob("data/raw/viettelstore/viettel_url_*.csv"))
-INPUT_CSV = URL_FILES[-1] if URL_FILES else "data/raw/viettelstore/viettel_url_2026-12-14.csv"
-
-TODAY_STR = datetime.now().strftime("%Y-%m-%d")
-RAW_OUT_CSV = f"data/raw/viettelstore/viettel_raw_{TODAY_STR}.csv"
-INTERIM_OUT_CSV = "data/interim/viettelstore.csv"
-FAILED_OUT_CSV = "data/raw/viettelstore/failed_urls_viettel.csv"
-DUP_OUT_CSV = "data/raw/viettelstore/duplicate_urls_viettel.csv"
-DELAY = 4
-
-SCHEMA_COLS = [
-    "offer_id", "model_family_id", "variant_id", "model_name", "brand",
-    "chipset", "ram_gb", "storage_gb", "screen_size", "screen_type",
-    "resolution_width", "resolution_height", "refresh_rate", "rear_camera_mp",
-    "front_camera_mp", "battery_mah", "charging_watt", "has_5g", "has_ois",
-    "is_foldable", "os", "release_year", "retailer", "collected_at",
-    "source_url", "sale_price_vnd"
-]
+DEFAULT_DELAY = 1.5
 
 
-def to_slug(text):
+def to_slug(text: str) -> str:
     if not text:
         return ""
     text = unicodedata.normalize("NFD", str(text))
     text = "".join(c for c in text if unicodedata.category(c) != "Mn")
     text = text.lower().replace("đ", "d")
-    text = re.sub(r"[^a-z0-9]+", "-", text).strip("-")
-    return text
+    return re.sub(r"[^a-z0-9]+", "-", text).strip("-")
 
 
-def extract_number(text, is_float=False):
+def extract_pos_number(text: str, *, is_float: bool = False):
     if not text:
         return ""
-    match = re.search(r"\d+(?:\.\d+)?", str(text).replace(",", "."))
-    if not match:
+    m = re.search(r"\d+(?:[.,]\d+)?", str(text))
+    if not m:
         return ""
-    val = float(match.group())
-    return val if is_float else int(val)
+    val = float(m.group().replace(",", "."))
+    if val <= 0:
+        return ""
+    return round(val, 2) if is_float else int(val)
 
 
-def parse_storage(text):
+def parse_storage(text: str):
     if not text:
         return ""
-    num = extract_number(text, is_float=True)
+    num = extract_pos_number(text, is_float=True)
     if num == "":
         return ""
     if "tb" in str(text).lower():
-        return int(num * 1024)
-    return int(num)
+        return int(round(num * 1024))
+    return int(round(num))
 
 
-def parse_resolution(text):
+def parse_resolution(text: str):
     if not text:
         return "", ""
     m = re.search(r"(\d{3,4})\s*[xX×]\s*(\d{3,4})", str(text))
     if m:
         w, h = int(m.group(1)), int(m.group(2))
-        return (min(w, h), max(w, h))
+        if w > 0 and h > 0:
+            return min(w, h), max(w, h)
     return "", ""
 
 
-def parse_screen_type(text):
+def parse_screen_type(text: str) -> str:
     if not text:
         return ""
+    low = str(text).lower()
     for st in [
         "Dynamic AMOLED 2X", "Super AMOLED", "LTPO AMOLED",
-        "AMOLED", "OLED", "IPS LCD", "PLS LCD", "TFT LCD", "LCD"
+        "AMOLED", "OLED", "IPS LCD", "PLS LCD", "TFT LCD", "LCD",
     ]:
-        if st.lower() in str(text).lower():
+        if st.lower() in low:
             return st
     return ""
 
 
-def parse_os(text):
+def parse_os(text: str) -> str:
     if not text:
         return ""
     low = str(text).lower()
@@ -98,7 +88,7 @@ def parse_os(text):
     return str(text).split()[0]
 
 
-def get_spec_value(specs, keywords):
+def get_spec_value(specs: dict[str, str], keywords: list[str]) -> str:
     for kw in keywords:
         if kw in specs and specs[kw]:
             return specs[kw]
@@ -108,22 +98,20 @@ def get_spec_value(specs, keywords):
     return ""
 
 
-def parse_product_page(url):
+def parse_product_page(url: str, delay: float, collected_at: str):
     resp = None
     for attempt in range(1, 4):
-        time.sleep(DELAY * attempt)
+        time.sleep(delay * attempt)
         try:
             resp = requests.get(url, headers=HEADERS, timeout=25)
             if resp.status_code == 200:
                 break
-            elif resp.status_code in (429, 503):
-                print(f"  -> Server bận ({resp.status_code}), thử lại lần {attempt}...")
+            if resp.status_code in (429, 503):
+                print(f"  -> Busy ({resp.status_code}), retry {attempt}/3...")
                 continue
-            else:
-                print(f"  -> Bỏ qua (HTTP {resp.status_code})")
-                return None, None, "http_error"
-        except requests.RequestException as e:
-            print(f"  -> Lỗi mạng lần {attempt}: {e}")
+            return None, None, f"http_{resp.status_code}"
+        except requests.RequestException as exc:
+            print(f"  -> Network error {attempt}/3: {exc}")
             if attempt == 3:
                 return None, None, "network_error"
 
@@ -131,33 +119,33 @@ def parse_product_page(url):
         return None, None, "http_error"
 
     soup = BeautifulSoup(resp.text, "html.parser")
-
-    # 1. Lấy tên sản phẩm (Viettel Store dùng .name-product, h2 hoặc <title> thay vì <h1>)
     model_name = ""
     for sel in ["h1", ".name-product", ".detail-name", ".product-name h2", "h2"]:
         tag = soup.select_one(sel)
         if tag and len(tag.get_text(strip=True)) > 3:
             model_name = tag.get_text(strip=True)
             break
-
     if not model_name and soup.title:
         title_txt = soup.title.get_text(strip=True)
-        # Cắt bỏ phần SEO phía sau như "(VN/A) giá rẻ, trả góp 0%"
         model_name = re.split(r"\s*\(VN/A\)|\s+giá\s+rẻ|\s+chính\s+hãng|\s*\|", title_txt, flags=re.I)[0].strip()
-
     if not model_name:
-        return None, None, "no_price"
+        return None, None, "no_title"
 
     model_name_clean = re.sub(r"^Điện thoại\s+", "", model_name, flags=re.IGNORECASE).strip()
-
-    # Loại bỏ các trạng thái ngừng kinh doanh / liên hệ / sắp về
+    # Skip keypad feature phones (outside smartphone scope)
+    if re.search(r"(?i)\b(?:masstel|nokia\s+(?:105|110|220|3210)|itel\s+it)\b", model_name_clean):
+        return None, None, "feature_phone"
+    # Strip promotional suffixes from Viettel Store product titles
+    model_name_clean = re.split(
+        r"\s+(?:ưu\s+đãi|giá\s+tốt|siêu\s+mỏng|bh\s+đến|trả\s+góp|khuyến\s+mại|vn/a)",
+        model_name_clean,
+        flags=re.I,
+    )[0].strip(" ,-|")
     status_box = soup.select_one(".box-price, .detail-price, .price-box, .btn-buy, .status-product, .buy-now")
     status_text = status_box.get_text(" ", strip=True).lower() if status_box else ""
     if any(kw in status_text for kw in ["ngừng kinh doanh", "hết hàng", "hàng sắp về", "liên hệ"]):
-        print(f"  -> Bỏ qua (Ngừng KD / Hết hàng): {model_name_clean}")
-        return None, None, "no_price"
+        return None, None, "discontinued"
 
-    # 2. Lấy giá bán công khai (ưu tiên khối giá có đi kèm .price-old hoặc giá trong vùng thông tin chính)
     sale_price_vnd = ""
     for box in soup.select(".block-box-price"):
         price_div = box.select_one(".price")
@@ -167,14 +155,12 @@ def parse_product_page(url):
         if not digits:
             continue
         val = int(digits)
-        # Khối giá chính của điện thoại thường có .price-old đi kèm hoặc nằm cuối danh sách khối giá chính
         if box.select_one(".price-old") and val >= 500000:
             sale_price_vnd = val
             break
         if val >= 500000:
             sale_price_vnd = val
 
-    # Dự phòng qua các selector khác hoặc JSON-LD
     if not sale_price_vnd:
         for sel in ["#price_new", "#_price_new", ".price-new", ".txt-price", ".detail-price .price"]:
             tag = soup.select_one(sel)
@@ -191,21 +177,44 @@ def parse_product_page(url):
                 sale_price_vnd = int(m.group(1))
                 break
 
-    if not sale_price_vnd or sale_price_vnd <= 0:
-        print(f"  -> Không có giá bán hợp lệ ({model_name_clean})")
+    if not sale_price_vnd:
         return None, None, "no_price"
 
-    # 3. Thu thập bảng thông số kỹ thuật
-    specs = {}
+    specs: dict[str, str] = {}
+    # 3a. Parse structured JSON-LD additionalProperty (primary source on Viettel Store)
+    for s in soup.find_all("script", type="application/ld+json"):
+        try:
+            data_json = json.loads(s.text)
+            objs = data_json if isinstance(data_json, list) else [data_json]
+            for obj in objs:
+                if not isinstance(obj, dict):
+                    continue
+                props = obj.get("additionalProperty") or []
+                if isinstance(props, list):
+                    for prop in props:
+                        if isinstance(prop, dict):
+                            k = str(prop.get("name", "")).strip().rstrip(":").lower()
+                            v = str(prop.get("value", "")).strip()
+                            if k and v and v.lower() not in ("đang cập nhật", "không có", "không", "-"):
+                                specs[k] = v
+        except Exception:
+            pass
+    # 3b. Fallback: regex for PropertyValue pairs if JSON-LD has minor syntax issues
+    if not specs:
+        for m in re.finditer(r'"name"\s*:\s*"([^"]+)"\s*,\s*"value"\s*:\s*"([^"]*)"', resp.text):
+            k = m.group(1).strip().rstrip(":").lower()
+            v = m.group(2).replace("\\n", " ").strip()
+            if k and v and v.lower() not in ("đang cập nhật", "không có", "-"):
+                specs.setdefault(k, v)
+    # 3c. Fallback: HTML tables and spec lists
     for tr in soup.select("table tr"):
         cols = tr.find_all(["td", "th"])
         if len(cols) >= 2:
             k = cols[0].get_text(" ", strip=True).rstrip(":").lower()
             v = cols[1].get_text(" ", strip=True)
-            if k and v:
+            if k and v and k not in specs:
                 specs[k] = v
-
-    for li in soup.select(".specification li, .technical-content li, .parameter li, .digital li, li"):
+    for li in soup.select(".specification li, .technical-content li, .parameter li, .digital li"):
         text = li.get_text(" ", strip=True)
         if ":" in text and len(text) < 150:
             k, v = text.split(":", 1)
@@ -213,7 +222,6 @@ def parse_product_page(url):
             if k_clean and v.strip() and k_clean not in specs:
                 specs[k_clean] = v.strip()
 
-    # 4. Tách thương hiệu (brand)
     brand = ""
     for s in soup.find_all("script", type="application/ld+json"):
         try:
@@ -227,68 +235,63 @@ def parse_product_page(url):
                     break
         except Exception:
             pass
-    if isinstance(brand, list):
-        brand = brand[0] if brand else ""
     brand = str(brand).strip()
     if not brand and model_name_clean:
         first_word = model_name_clean.split()[0]
         brand = "Apple" if first_word.lower() == "iphone" else first_word
 
-    # 5. Chuẩn hóa từng trường theo DATA_SCHEMA.md
     chipset = get_spec_value(specs, ["chip xử lý", "vi xử lý", "cpu", "chipset", "chip"])
 
-    ram_str = get_spec_value(specs, ["ram"])
-    ram_gb = extract_number(ram_str)
+    ram_gb = extract_pos_number(get_spec_value(specs, ["ram"]))
     if ram_gb == "":
         m_ram = re.search(r"\b(\d+)\s*GB\s*/\s*\d+\s*(?:GB|TB)\b", model_name_clean, re.I)
         if not m_ram:
             m_ram = re.search(r"\bRAM\s*(\d+)\s*GB\b", model_name_clean, re.I)
-        if m_ram:
+        if m_ram and int(m_ram.group(1)) > 0:
             ram_gb = int(m_ram.group(1))
 
-    rom_str = get_spec_value(specs, ["bộ nhớ trong", "dung lượng lưu trữ", "rom", "dung lượng"])
-    storage_gb = parse_storage(rom_str)
-    if storage_gb == "":
+    VALID_STORAGE = {32, 64, 128, 256, 512, 1024, 2048}
+    storage_gb = parse_storage(get_spec_value(specs, ["bộ nhớ trong", "dung lượng lưu trữ", "rom"]))
+    if storage_gb == "" or int(storage_gb) not in VALID_STORAGE:
+        storage_gb = ""
         m_rom = re.search(r"\b\d+\s*GB\s*/\s*(\d+\s*(?:GB|TB))\b", model_name_clean, re.I)
         if not m_rom:
-            m_rom = re.search(r"\b(64|128|256|512)\s*GB\b|\b(1|2)\s*TB\b", model_name_clean, re.I)
+            m_rom = re.search(r"\b(32|64|128|256|512)\s*GB\b|\b(1|2)\s*TB\b", model_name_clean, re.I)
         if m_rom:
             storage_gb = parse_storage(m_rom.group(0))
 
-    # Màn hình
     man_hinh_tong = get_spec_value(specs, ["màn hình", "kích thước màn hình", "màn hình rộng"])
-    cong_nghe_mh = get_spec_value(specs, ["công nghệ màn hình", "loại màn hình"]) or man_hinh_tong
-    do_phan_giai_mh = get_spec_value(specs, ["độ phân giải"]) or man_hinh_tong
-
-    screen_type = parse_screen_type(cong_nghe_mh)
-    res_w, res_h = parse_resolution(do_phan_giai_mh)
-    screen_size = extract_number(man_hinh_tong, is_float=True)
+    screen_type = parse_screen_type(get_spec_value(specs, ["công nghệ màn hình", "loại màn hình"]) or man_hinh_tong)
+    res_w, res_h = parse_resolution(get_spec_value(specs, ["độ phân giải"]) or man_hinh_tong)
+    screen_size = extract_pos_number(man_hinh_tong, is_float=True)
+    if screen_size != "" and not (3.0 <= float(screen_size) <= 12.0):
+        screen_size = ""
 
     hz_str = get_spec_value(specs, ["tần số quét"]) or man_hinh_tong
     hz_match = re.search(r"(\d{2,3})\s*Hz", hz_str, re.I)
-    refresh_rate = int(hz_match.group(1)) if hz_match else ""
+    refresh_rate = int(hz_match.group(1)) if hz_match and int(hz_match.group(1)) > 0 else ""
 
-    # Camera
     cam_sau_str = get_spec_value(specs, ["camera sau", "camera chính"])
     cam_truoc_str = get_spec_value(specs, ["camera trước", "camera selfie"])
     tinh_nang_cam = get_spec_value(specs, ["tính năng camera", "quay phim"]) + " " + cam_sau_str
-    rear_camera_mp = extract_number(cam_sau_str)
-    front_camera_mp = extract_number(cam_truoc_str)
-    has_ois = 1 if ("chống rung quang học" in tinh_nang_cam.lower() or "ois" in tinh_nang_cam.lower()) else (0 if cam_sau_str else "")
+    rear_camera_mp = extract_pos_number(cam_sau_str)
+    front_camera_mp = extract_pos_number(cam_truoc_str)
+    has_ois = (
+        1 if ("chống rung quang học" in tinh_nang_cam.lower() or "ois" in tinh_nang_cam.lower())
+        else (0 if cam_sau_str else "")
+    )
 
-    # Pin & Sạc
     pin_str = get_spec_value(specs, ["dung lượng pin", "pin"])
     sac_str = get_spec_value(specs, ["công nghệ sạc", "hỗ trợ sạc", "sạc nhanh", "sạc"]) or pin_str
     m_pin = re.search(r"(\d{4,5})\s*mAh", pin_str, re.I)
-    battery_mah = int(m_pin.group(1)) if m_pin else extract_number(pin_str)
+    battery_mah = int(m_pin.group(1)) if m_pin else extract_pos_number(pin_str)
 
     m_sac = re.search(r"(\d{2,3})\s*W", sac_str, re.I)
-    charging_watt = int(m_sac.group(1)) if m_sac else ""
+    charging_watt = int(m_sac.group(1)) if m_sac and int(m_sac.group(1)) > 0 else ""
 
-    # Kết nối 5G 
     mang_di_dong = get_spec_value(specs, ["mạng di động", "hỗ trợ 5g", "kết nối"])
-    text_5g_check = f"{model_name_clean} {mang_di_dong}".lower()
-    if "5g" in text_5g_check:
+    text_5g = f"{model_name_clean} {mang_di_dong}".lower()
+    if "5g" in text_5g:
         has_5g = 1
     elif any(k in mang_di_dong.lower() for k in ["4g", "3g", "2g", "không hỗ trợ"]):
         has_5g = 0
@@ -298,14 +301,19 @@ def parse_product_page(url):
     is_foldable = 1 if any(w in model_name_clean.lower() for w in ["fold", "flip", "gập"]) else 0
     os_name = parse_os(get_spec_value(specs, ["hệ điều hành"]))
 
-    # Thời điểm ra mắt
-    thoi_diem_ra_mat = get_spec_value(specs, ["thời điểm ra mắt", "năm ra mắt", "ngày ra mắt"])
-    yr_match = re.search(r"(202\d)", thoi_diem_ra_mat)
-    release_year = int(yr_match.group(1)) if yr_match else ""
+    thoi_diem = get_spec_value(specs, ["thời điểm ra mắt", "năm ra mắt", "ngày ra mắt"])
+    yr_match = re.search(r"(20\d{2})", thoi_diem)
+    cur_year = int(collected_at[:4])
+    release_year = ""
+    if yr_match:
+        yr_val = int(yr_match.group(1))
+        if 1990 <= yr_val <= cur_year:
+            release_year = yr_val
 
-    # 6. Tạo định danh canonical
     base_name = re.sub(r"\b\d+\s*(GB|TB)(/\d+\s*(GB|TB))?\b", "", model_name_clean, flags=re.I).strip()
     family_slug = to_slug(f"{brand}-{base_name}" if not base_name.lower().startswith(brand.lower()) else base_name)
+    if not family_slug:
+        return None, None, "bad_slug"
     if ram_gb != "" and storage_gb != "":
         variant_slug = f"{family_slug}-{ram_gb}-{storage_gb}"
     elif storage_gb != "":
@@ -338,118 +346,93 @@ def parse_product_page(url):
         "os": os_name,
         "release_year": release_year,
         "retailer": "Viettel Store",
-        "collected_at": TODAY_STR,
+        "collected_at": collected_at,
         "source_url": url,
         "sale_price_vnd": sale_price_vnd,
     }
+    observed_features = sum(1 for col in FEATURES if interim_row[col] != "")
+    if observed_features < 5:
+        return None, None, "too_few_features"
 
     raw_row = {
         "url": url,
         "model_name": model_name,
         "sale_price_vnd": sale_price_vnd,
-        "raw_specs_json": json.dumps(specs, ensure_ascii=False)
+        "raw_specs_json": json.dumps(specs, ensure_ascii=False),
     }
-
     return interim_row, raw_row, "ok"
 
 
-def main():
-    if not os.path.exists(INPUT_CSV):
-        print(f"Không tìm thấy file danh sách URL: {INPUT_CSV}")
-        return
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--input", type=Path, default=None, help="Input URL CSV from survey_viettelstore.py")
+    parser.add_argument("--limit", type=int, default=0, help="Max URLs to crawl (0 = all)")
+    parser.add_argument("--delay", type=float, default=DEFAULT_DELAY, help="Polite delay in seconds")
+    args = parser.parse_args()
 
-    os.makedirs("data/raw/viettelstore", exist_ok=True)
-    os.makedirs("data/interim", exist_ok=True)
+    if args.input is None:
+        files = sorted(glob.glob("data/raw/viettelstore/viettel_urls_*.csv"))
+        if not files:
+            raise SystemExit("Run survey_viettelstore.py first to generate URL list.")
+        input_path = Path(files[-1])
+    else:
+        input_path = args.input
 
-    with open(INPUT_CSV, "r", encoding="utf-8-sig") as f:
+    today = datetime.now().strftime("%Y-%m-%d")
+    raw_dir = Path("data/raw/viettelstore")
+    interim_dir = Path("data/interim")
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    interim_dir.mkdir(parents=True, exist_ok=True)
+
+    with input_path.open("r", encoding="utf-8-sig") as f:
         rows_in = list(csv.DictReader(f))
+    if args.limit > 0:
+        rows_in = rows_in[: args.limit]
 
-    rows_to_crawl = rows_in
-    print(f"Đọc từ: {INPUT_CSV}")
-    print(f"Bắt đầu cào {len(rows_to_crawl)} sản phẩm Viettel Store...")
+    print(f"Crawling {len(rows_in)} Viettel Store URLs (delay={args.delay}s)...")
+    interim_rows, raw_rows, failed_rows = [], [], []
+    seen_offers: set[str] = set()
+    stats: dict[str, int] = {"total": len(rows_in), "ok": 0, "dup": 0, "skipped": 0, "error": 0}
 
-    interim_results = []
-    raw_results = []
-    seen_offers = set()
-    failed_urls = []
-    duplicate_rows = []
-
-    stats = {
-        "tong_url": len(rows_to_crawl),
-        "hop_le": 0,
-        "trung_id": 0,
-        "khong_co_gia": 0,
-        "loi_http": 0,
-        "loi_mang": 0,
-    }
-    start_time = time.time()
-
-    for idx, r in enumerate(rows_to_crawl, 1):
+    for idx, r in enumerate(rows_in, start=1):
         url = r["url"]
-        print(f"[{idx}/{len(rows_to_crawl)}] Đang xử lý: {url}")
-        interim_row, raw_row, status = parse_product_page(url)
-
-        if status == "network_error":
-            stats["loi_mang"] += 1
-            failed_urls.append(r)
-        elif status == "http_error":
-            stats["loi_http"] += 1
-        elif status == "no_price" or interim_row is None:
-            stats["khong_co_gia"] += 1
-        elif interim_row["offer_id"] in seen_offers:
-            stats["trung_id"] += 1
-            duplicate_rows.append({
-                "offer_id": interim_row["offer_id"],
-                "model_name": interim_row["model_name"],
-                "ram_gb": interim_row["ram_gb"],
-                "storage_gb": interim_row["storage_gb"],
-                "sale_price_vnd": interim_row["sale_price_vnd"],
-                "url": url,
-            })
-            print(f"  -> Bỏ qua (Trùng offer_id: {interim_row['offer_id']})")
+        interim_row, raw_row, status = parse_product_page(url, delay=args.delay, collected_at=today)
+        if status == "ok" and interim_row is not None:
+            if interim_row["offer_id"] in seen_offers:
+                stats["dup"] += 1
+            else:
+                seen_offers.add(interim_row["offer_id"])
+                interim_rows.append(interim_row)
+                raw_rows.append(raw_row)
+                stats["ok"] += 1
+                print(f"[{idx}/{len(rows_in)}] OK: {interim_row['model_name']} | {interim_row['sale_price_vnd']:,} VND")
+        elif status in ("network_error",) or status.startswith("http_"):
+            stats["error"] += 1
+            failed_rows.append({**r, "reason": status})
+            print(f"[{idx}/{len(rows_in)}] ERR ({status}): {url}")
         else:
-            seen_offers.add(interim_row["offer_id"])
-            interim_results.append(interim_row)
-            raw_results.append(raw_row)
-            stats["hop_le"] += 1
-            print(f"  => OK: {interim_row['model_name']} | Giá: {interim_row['sale_price_vnd']:,}đ | RAM/ROM: {interim_row['ram_gb']}/{interim_row['storage_gb']}GB | Chip: {interim_row['chipset']}")
+            stats["skipped"] += 1
+            print(f"[{idx}/{len(rows_in)}] SKIP ({status}): {url}")
 
-    with open(RAW_OUT_CSV, "w", newline="", encoding="utf-8-sig") as f:
-        writer = csv.DictWriter(f, fieldnames=["url", "model_name", "sale_price_vnd", "raw_specs_json"])
-        writer.writeheader()
-        writer.writerows(raw_results)
+    raw_out = raw_dir / f"viettel_raw_{today}.csv"
+    with raw_out.open("w", newline="", encoding="utf-8-sig") as f:
+        w = csv.DictWriter(f, fieldnames=["url", "model_name", "sale_price_vnd", "raw_specs_json"])
+        w.writeheader()
+        w.writerows(raw_rows)
 
-    with open(INTERIM_OUT_CSV, "w", newline="", encoding="utf-8-sig") as f:
-        writer = csv.DictWriter(f, fieldnames=SCHEMA_COLS)
-        writer.writeheader()
-        writer.writerows(interim_results)
+    interim_out = interim_dir / "viettelstore.csv"
+    with interim_out.open("w", newline="", encoding="utf-8-sig") as f:
+        w = csv.DictWriter(f, fieldnames=COLUMNS)
+        w.writeheader()
+        w.writerows(interim_rows)
 
-    if failed_urls:
-        with open(FAILED_OUT_CSV, "w", newline="", encoding="utf-8-sig") as f:
-            writer = csv.DictWriter(f, fieldnames=["url", "lastmod", "nguon_sitemap"])
-            writer.writeheader()
-            writer.writerows(failed_urls)
+    if failed_rows:
+        with (raw_dir / f"failed_urls_viettel_{today}.csv").open("w", newline="", encoding="utf-8-sig") as f:
+            w = csv.DictWriter(f, fieldnames=list(failed_rows[0].keys()))
+            w.writeheader()
+            w.writerows(failed_rows)
 
-    if duplicate_rows:
-        with open(DUP_OUT_CSV, "w", newline="", encoding="utf-8-sig") as f:
-            writer = csv.DictWriter(f, fieldnames=["offer_id", "model_name", "ram_gb", "storage_gb", "sale_price_vnd", "url"])
-            writer.writeheader()
-            writer.writerows(duplicate_rows)
-
-    elapsed_min = round((time.time() - start_time) / 60, 2)
-
-    print(f"\nHoàn tất! Đã lưu {len(interim_results)} dòng hợp lệ vào {INTERIM_OUT_CSV}")
-    print("\n" + "=" * 45)
-    print("BẢNG TỔNG KẾT VIETTEL STORE (CHO SOURCE_LOG)")
-    print("=" * 45)
-    print(f"- Tổng URL đã quét        : {stats['tong_url']}")
-    print(f"- Số dòng hợp lệ (lưu CSV): {stats['hop_le']}")
-    print(f"- Bỏ qua do ngừng KD/0 giá: {stats['khong_co_gia']}")
-    print(f"- Bỏ qua do trùng ID      : {stats['trung_id']}")
-    print(f"- Lỗi HTTP (404/403...)   : {stats['loi_http']}")
-    print(f"- Lỗi mạng (network_error): {stats['loi_mang']}")
-    print(f"- Thời gian chạy          : {elapsed_min} phút")
-    print("=" * 45)
+    print(f"Done Viettel Store: {stats} -> {interim_out}")
 
 
 if __name__ == "__main__":

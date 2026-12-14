@@ -1,73 +1,72 @@
-import os
-import re
-import time
+from __future__ import annotations
+
+import argparse
 import csv
 import html
+import re
+import time
+from datetime import datetime
+from pathlib import Path
 import requests
-from bs4 import BeautifulSoup
 
-HEADERS = {"User-Agent": "Mozilla/5.0"}
-URL_MUC_LUC = "https://viettelstore.vn/sitemap.xml"
-NAM = ("2025-","2026-")
-CRAWLER_DELAY = 4
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                  "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+}
+SITEMAP_URL = "https://viettelstore.vn/sitemap.xml"
+DEFAULT_DELAY = 1.5
 
-def download_text(url):
-    """tai 1 url, tra ve noi dung text(none neu loi). Luon nghi 5 giay truoc khi tai"""
-    time.sleep(CRAWLER_DELAY)
+
+def fetch_text(url: str, delay: float = DEFAULT_DELAY) -> str | None:
+    time.sleep(delay)
     try:
-        resp = requests.get(url,headers = HEADERS, timeout = 30)
-    except requests.RequestException as loi:
-        print("LOI MANG: ",loi,url)
+        resp = requests.get(url, headers=HEADERS, timeout=30)
+    except requests.RequestException as exc:
+        print(f"[ERR] Network error fetching {url}: {exc}")
         return None
-    print(resp.status_code,url)
-    if(resp.status_code != 200):
-        return None
-    return resp.text
+    print(f"[{resp.status_code}] {url}")
+    return resp.text if resp.status_code == 200 else None
 
-def get_loc(xml):
-    """lay tat ca noi dung trong the <loc>...</loc>"""
-    return [html.unescape(u) for u in re.findall(r"<loc>(.*?)</loc>",xml)]
 
-def get_url_and_lastmod(xml):
-    """Voi file con: tra ve danh sach(link, lastmod)"""
-
-    cac_khoi = re.findall(r"<url>(.*?)</url>",xml,flags = re.DOTALL)
-    ketqua = []
-    for khoi in cac_khoi:
-        loc = re.search(r"<loc>(.*?)</loc>",khoi)
-        mod = re.search(r"<lastmod>(.*?)</lastmod>",khoi)
+def extract_urls_and_lastmod(xml_text: str) -> list[tuple[str, str]]:
+    blocks = re.findall(r"<url>(.*?)</url>", xml_text, flags=re.DOTALL)
+    out = []
+    for blk in blocks:
+        loc = re.search(r"<loc>(.*?)</loc>", blk)
+        mod = re.search(r"<lastmod>(.*?)</lastmod>", blk)
         if loc:
-            ketqua.append((html.unescape(loc.group(1)),mod.group(1) if mod else ""))
-    return ketqua
+            out.append((html.unescape(loc.group(1)), mod.group(1) if mod else ""))
+    return out
 
-def main():
-    #1. doc muc luc, giu lai cac file con cua cac nam can lay
-    muc_luc = download_text(URL_MUC_LUC)
-    if muc_luc is None:
-        print("Khong tai duoc muc luc -> ghi vao log")
-        return
-    
-   
-    link_dtdd = []
-    seen_links = set()
-    for link, lastmod in get_url_and_lastmod(muc_luc):
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--delay", type=float, default=DEFAULT_DELAY)
+    args = parser.parse_args()
+
+    xml = fetch_text(SITEMAP_URL, delay=args.delay)
+    if xml is None:
+        raise SystemExit("Cannot download Viettel Store sitemap.")
+
+    links: list[tuple[str, str, str]] = []
+    seen: set[str] = set()
+    for link, lastmod in extract_urls_and_lastmod(xml):
         if "/dien-thoai/" in link and link.endswith(".html") and "/phu-kien/" not in link:
-            if link not in seen_links:
-                seen_links.add(link)
-                link_dtdd.append((link, lastmod, URL_MUC_LUC))
+            if link not in seen:
+                seen.add(link)
+                links.append((link, lastmod, SITEMAP_URL))
 
-
-    #3. luu vao file csv(co ngay go trong ten, khong ghi de ban cu)
-    os.makedirs("data/raw/viettelstore",exist_ok=True)
-    ten_file = f"data/raw/viettelstore/viettel_url_2026-12-14.csv"
-    with open(ten_file,"w",newline = "", encoding = "utf-8-sig") as f:
+    today = datetime.now().strftime("%Y-%m-%d")
+    out_dir = Path("data/raw/viettelstore")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / f"viettel_urls_{today}.csv"
+    with out_path.open("w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f)
-        w.writerow(["url","lastmod","nguon_sitemap"])
-        w.writerows(link_dtdd)
+        w.writerow(["url", "lastmod", "sitemap_source"])
+        w.writerows(links)
 
-    print("Tong so link dien thoai Viettel store: ",len(link_dtdd))
-    print("Da luu vao file: ",ten_file)
+    print(f"Saved {len(links)} smartphone URLs to {out_path}")
 
-if __name__=="__main__":
+
+if __name__ == "__main__":
     main()
-
