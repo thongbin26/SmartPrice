@@ -1,0 +1,22 @@
+{
+  "dataset_sha256": "5f3d9a810058415a03eb36e1e1cdc5bef73dc9d3bd678a9a4724a322c316a3a3",
+  "split_sha256": "d0a6a8b173ee5f97e9947e45954ca3b87d860401d6bbe4e6b2f6c8af8696b3c2",
+  "demo": false,
+  "pilot": true,
+  "seed": 42,
+  "group": "model_family_id",
+  "counts": {
+    "calibration": {
+      "rows": 68,
+      "families": 36
+    },
+    "test": {
+      "rows": 112,
+      "families": 48
+    },
+    "train": {
+      "rows": 288,
+      "families": 155
+    }
+  }
+}
