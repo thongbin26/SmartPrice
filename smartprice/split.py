@@ -49,6 +49,8 @@ def load_partition(dataset_path, split_dir, partition="train", *, allow_demo=Fal
         raise ValueError("Dataset or split checksum mismatch. Use frozen files.")
     df = load_dataset(dataset_path)
     membership = pd.read_csv(split_dir / "splits.csv", dtype=str)
+    if membership["split"].isna().any() or set(membership["split"]) != {"train", "test", "calibration"}:
+        raise ValueError("Expected three nonempty partitions with known labels.")
     if set(membership[ROW_ID]) != set(df[ROW_ID]) or membership[ROW_ID].duplicated().any():
         raise ValueError("Split IDs do not match dataset.")
     joined = df.merge(membership, on=[ROW_ID, GROUP], validate="one_to_one")
@@ -85,7 +87,7 @@ def main():
     if split_file.exists() or manifest_file.exists():
         raise SystemExit("Split already exists. Use a new versioned output directory for a reviewed change.")
     result = make_split(df)
-    result.to_csv(split_file, index=False)
+    result.to_csv(split_file, index=False, lineterminator="\n")
     counts = {name: {"rows": len(g), "families": int(g[GROUP].nunique())} for name, g in result.groupby("split")}
     manifest = {"dataset_sha256": checksum(a.dataset), "split_sha256": checksum(split_file), "demo": a.demo, "pilot": a.pilot, "seed": SEED, "group": GROUP, "counts": counts}
     manifest_file.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
