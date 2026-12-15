@@ -27,6 +27,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from smartprice.config import BINARY, COLUMNS, FEATURES, NUMERIC, TARGET  # noqa: E402
 
+from smartprice.offer import parse_ram_storage, url_key
+
 # các chữ có nghĩa là "không có dữ liệu" (so sánh sau khi bỏ dấu)
 PLACEHOLDERS = {"dang cap nhat", "khong ro", "n/a", "na", "none", "null", "-", "khong"}
 
@@ -113,6 +115,10 @@ def family_slug(src_family, brand):
     """Chuẩn hóa model_family_id của từng nguồn về cùng một kiểu.
     "dien-thoai-samsung-galaxy-a56-5g-8gb-256gb" -> "samsung-galaxy-a56"."""
     s = slugify(src_family)
+    s = re.split(r"-(?:giam-den|giam-toi|gia-tu|tro-gia|san-mau|mong-chi)-", s)[0]
+    s = re.sub(r"^dien-thoai-thong-minh-", "", s)
+    s = re.sub(r"-(?:den|hong|den-vang-dong|molly-vang-trang)$", "", s)
+    s = re.sub(r"(flip)5g$", r"\1", s)
     s = re.sub(r"^(dien-thoai-di-dong|dien-thoai)-", "", s)   # bỏ "điện thoại" ở đầu
     s = re.sub(r"(-(chinh-hang|vn|vn-a|bhdt))+$", "", s)       # bỏ "chính hãng", "VN/A" ở cuối
     s = re.sub(r"(-\d+(\.\d+)?(gb|tb))+$", "", s)             # bỏ đuôi -8gb-256gb, -1tb
@@ -123,7 +129,12 @@ def family_slug(src_family, brand):
     b = slugify(brand)
     if b and not s.startswith(b + "-"):
         s = b + "-" + s                                         # thêm hãng ở đầu nếu thiếu
-    return s
+    s = re.sub(r"^([a-z]+)-\1-", r"\1-", s)
+    s = re.sub(r"^zte-nubia-", "nubia-", s)
+    s = re.sub(r"^honor-h(600s?)$", r"honor-\1", s)
+    s = re.sub(r"^samsung-(s\d+)", r"samsung-galaxy-\1", s)
+    s = re.sub(r"-(a076b-4|special-edition)$", "", s)
+    return re.sub(r"(reno\d+)f$", r"\1-f", s)
 
 
 def num_tag(x):
@@ -169,10 +180,19 @@ def clean(df):
     df["screen_type"] = df["screen_type"].map(norm_screen)
     df["retailer"] = df["retailer"].map(lambda v: slugify(v) if pd.notna(v) else v)
 
+    df["retailer"] = df["retailer"].replace({
+        "viettelstore": "viettel-store", "thegioididong": "the-gioi-di-dong",
+        "nguyenkim": "nguyen-kim", "fptshop": "fpt-shop", "didongviet": "di-dong-viet",
+    })
     # cột số: chữ -> số, số <= 0 -> trống
     for c in NUMERIC + [TARGET]:
         n = pd.to_numeric(df[c], errors="coerce")
         df[c] = n.where(n > 0)
+    # Some crawlers read RAM twice for "12GB/256GB". Only repair explicit title evidence.
+    for idx in df.index[df["storage_gb"].eq(df["ram_gb"]) & df["storage_gb"].le(24)]:
+        _, storage = parse_ram_storage(str(df.at[idx, "model_name"]))
+        if storage:
+            df.at[idx, "storage_gb"] = int(storage)
     # cột 0/1: giá trị khác 0 và 1 -> trống
     for c in BINARY:
         n = pd.to_numeric(df[c], errors="coerce")
@@ -297,9 +317,19 @@ def filter_and_dedup(df):
     bhdt = df["model_name"].fillna("").map(slugify).str.contains(r"(?:^|-)bhdt(?:-|$)")
     df.loc[bhdt, "status"] = "rejected:activated_bhdt"
 
+    # Source review: exclude restricted sources and the flagged Viettel quote.
+    restricted = df["retailer"].isin(["mobilecity", "mobile-city"]) | df["source_url"].str.contains(
+        r"(?i)://(?:www\.)?mobilecity\.vn/", na=False)
+    df.loc[restricted, "status"] = "rejected:source_review"
+    suspect = df["source_url"].str.contains("iphone-15-256gb-pid317054", regex=False, na=False)
+    df.loc[suspect & df[TARGET].eq(4490000), "status"] = "rejected:flagged_quote"
+
     # trùng retailer + variant: sắp ngày mới nhất trước, rồi giá thấp nhất -> giữ dòng đầu
     kept = df[df["status"] == "kept"]
     kept = kept.sort_values(["collected_at", TARGET], ascending=[False, True], kind="stable")
+    duplicate_url = kept["source_url"].map(url_key).duplicated()
+    df.loc[kept.index[duplicate_url], "status"] = "duplicate:source_url"
+    kept = kept.loc[~duplicate_url]
     dup_index = kept[kept.duplicated(["retailer", "variant_id"])].index
     df.loc[dup_index, "status"] = "duplicate:same_retailer_variant"
     return df
@@ -370,8 +400,8 @@ def main():
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     stem = args.out.with_suffix("")
-    out.to_csv(args.out, index=False, encoding="utf-8")
-    mapping.to_csv(f"{stem}_id_mapping.csv", index=False, encoding="utf-8-sig")
+    out.to_csv(args.out, index=False, lineterminator="\n", encoding="utf-8")
+    mapping.to_csv(f"{stem}_id_mapping.csv", index=False, lineterminator="\n", encoding="utf-8-sig")
 
     # thống kê chất lượng (+ số ô bị xóa vì ngoài khoảng hợp lý, chỉ tính dòng được giữ)
     summary = quality_summary(out, mapping)
@@ -382,8 +412,8 @@ def main():
         for col, n in implausible["column"].value_counts().items():
             extra.append(("implausible_set_na", col, n))
         summary = pd.concat([summary, pd.DataFrame(extra, columns=summary.columns)])
-    implausible.to_csv(f"{stem}_implausible.csv", index=False, encoding="utf-8-sig")
-    summary.to_csv(f"{stem}_quality.csv", index=False, encoding="utf-8-sig")
+    implausible.to_csv(f"{stem}_implausible.csv", index=False, lineterminator="\n", encoding="utf-8-sig")
+    summary.to_csv(f"{stem}_quality.csv", index=False, lineterminator="\n", encoding="utf-8-sig")
 
     # checksum để cả nhóm dùng đúng một bản dữ liệu
     sha = hashlib.sha256(args.out.read_bytes()).hexdigest()
@@ -396,7 +426,7 @@ def main():
           f"{out['variant_id'].nunique()} variant | theo nguồn: {out['retailer'].value_counts().to_dict()}")
     print(f"Ghi: {args.out.name}, {Path(f'{stem}_id_mapping.csv').name}, {Path(f'{stem}_quality.csv').name}")
     print(f"SHA-256: {sha}")
-    print(f"Kiểm tra tiếp: uv run python -m smartprice.validate {args.out.relative_to(ROOT).as_posix()} --pilot")
+    print(f"Kiểm tra tiếp: uv run python -m smartprice.validate {args.out.as_posix()} --pilot")
 
 
 if __name__ == "__main__":

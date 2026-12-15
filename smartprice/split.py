@@ -85,7 +85,7 @@ def main():
     if split_file.exists() or manifest_file.exists():
         raise SystemExit("Split already exists. Use a new versioned output directory for a reviewed change.")
     result = make_split(df)
-    result.to_csv(split_file, index=False)
+    result.to_csv(split_file, index=False, lineterminator="\n")
     counts = {name: {"rows": len(g), "families": int(g[GROUP].nunique())} for name, g in result.groupby("split")}
     manifest = {"dataset_sha256": checksum(a.dataset), "split_sha256": checksum(split_file), "demo": a.demo, "pilot": a.pilot, "seed": SEED, "group": GROUP, "counts": counts}
     manifest_file.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
