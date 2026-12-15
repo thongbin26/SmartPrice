@@ -49,6 +49,8 @@ def load_partition(dataset_path, split_dir, partition="train", *, allow_demo=Fal
         raise ValueError("Dataset or split checksum mismatch. Use frozen files.")
     df = load_dataset(dataset_path)
     membership = pd.read_csv(split_dir / "splits.csv", dtype=str)
+    if membership["split"].isna().any() or set(membership["split"]) != {"train", "test", "calibration"}:
+        raise ValueError("Expected three nonempty partitions with known labels.")
     if set(membership[ROW_ID]) != set(df[ROW_ID]) or membership[ROW_ID].duplicated().any():
         raise ValueError("Split IDs do not match dataset.")
     joined = df.merge(membership, on=[ROW_ID, GROUP], validate="one_to_one")
