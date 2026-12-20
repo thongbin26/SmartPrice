@@ -36,6 +36,8 @@ So sánh ba SHA-256 trong manifest với [bản pilot](../results/metrics/checkp
 
 ### Tạo lại từ CSV nguồn khi chưa có gói pilot
 
+Để khớp checksum ngày 15/12, chạy các lệnh sau tại commit `d0590c0`. Với phiên bản hiện tại, xem [hướng dẫn 20/12](PR_REVIEW.md).
+
 Dùng đúng 8 file trong [danh sách checksum](../results/metrics/checkpoint_pilot/inputs.sha256) tại `data/interim/checkpoint/`. Dùng bản Viettel Store ngày 14/12. Không trộn các phiên bản và không ghi đè snapshot đã khóa.
 
 ```sh

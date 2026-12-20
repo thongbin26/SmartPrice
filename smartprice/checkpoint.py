@@ -61,6 +61,14 @@ def training_data(dataset=DATA, split_dir=SPLIT, *, pilot=True):
     return (meta, *(v.iloc[order].reset_index(drop=True) for v in (X, y, groups, ids)))
 
 
+def experiment_digest(versions, baseline_only):
+    """Identify the pipeline code, hyperparameters, environment and model selection."""
+    digest = hashlib.sha256(json.dumps([versions, baseline_only], sort_keys=True).encode())
+    for path in sorted(Path(__file__).parent.glob("*.py")):
+        digest.update(path.name.encode() + b"\\0" + path.read_text(encoding="utf-8").encode())
+    return digest.hexdigest()
+
+
 def evaluate(dataset=DATA, split_dir=SPLIT, *, pilot=True, baseline_only=False):
     meta, X, y, groups, ids = training_data(dataset, split_dir, pilot=pilot)
     folds = list(group_cv(groups).split(X, y, groups))
@@ -78,6 +86,8 @@ def evaluate(dataset=DATA, split_dir=SPLIT, *, pilot=True, baseline_only=False):
         meta["versions"]["xgboost"] = xgboost.__version__
     run = ("pilot" if pilot else "official") + "-" + "-".join(
         meta[k][:10] for k in ("dataset_sha256", "split_sha256", "fold_sha256"))
+    meta["experiment_sha256"] = experiment_digest(meta["versions"], baseline_only)
+    run += "-" + meta["experiment_sha256"][:12]
     meta["run_id"] = run
     rows = []
     for name, pipeline in pipelines(baseline_only):

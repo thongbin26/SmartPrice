@@ -7,6 +7,8 @@
 
 ## Xem nhanh kết quả
 
+[Đối chiếu PR thành viên và kết quả rà soát 20/12](docs/PR_REVIEW.md)
+
 - [Baseline trung vị và Ridge](notebooks/experiments/01_baseline_ridge.ipynb) · [EDA](notebooks/01_EDA.ipynb) · [So sánh mô hình](notebooks/04_Modeling.ipynb)
 - [Bảng tổng hợp](results/metrics/checkpoint_pilot/model_comparison.csv) · [35 kết quả theo fold](results/metrics/checkpoint_pilot/cv_folds.csv) · [Thông tin phiên bản](results/metrics/checkpoint_pilot/manifest.json)
 - [Hướng dẫn tái lập, hạn chế và việc tiếp theo](docs/CHECKPOINT.md)

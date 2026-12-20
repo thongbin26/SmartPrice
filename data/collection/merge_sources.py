@@ -75,7 +75,11 @@ def slugify(text):
 def norm_brand(value):
     if pd.isna(value):
         return pd.NA
-    key = str(value).strip().lower()
+    value = str(value).strip()
+    wrapped = re.fullmatch(r"""\[\s*(['"])([^'"]+)\1\s*\]""", value)
+    if wrapped:
+        value = wrapped[2].strip()
+    key = value.lower()
     if key in BRAND_CASE:
         return BRAND_CASE[key]
     if key.isalpha():
@@ -246,6 +250,9 @@ def assign_ids(df):
         else:
             families.append(family_slug(name, brand))
     df["model_family_id"] = families
+    # Only map ZTE to the sub-brand when the family explicitly identifies Nubia.
+    nubia = df["model_family_id"].str.startswith("nubia-") & df["brand"].eq("ZTE")
+    df.loc[nubia, "brand"] = "Nubia"
 
     # 2) RAM dùng cho ID: RAM thật; nguồn nào thiếu RAM (vd iPhone) thì lấy RAM của cùng
     #    family + ROM ở nguồn khác, nhưng chỉ khi các nguồn đó cùng ghi MỘT giá trị RAM
@@ -372,6 +379,14 @@ def main():
     args = ap.parse_args()
     args.out = args.out.resolve()  # cho phép truyền đường dẫn tương đối
 
+    outputs = [args.out, Path(f"{args.out}.sha256")]
+    outputs.extend(args.out.with_name(args.out.stem + suffix + ".csv")
+                   for suffix in ("_quality", "_implausible", "_id_mapping"))
+    for path in outputs:
+        if path.exists():
+            ap.error(f"Output exists: {path}. Choose a new --out path.")
+    if args.out.parent == args.interim.resolve():
+        ap.error("Keep processed files outside the interim directory.")
     paths = []
     for p in sorted(args.interim.glob("*.csv")):
         if not p.stem.endswith("_sample"):

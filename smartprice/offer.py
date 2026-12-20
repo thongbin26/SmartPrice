@@ -32,7 +32,9 @@ def parse_price(json_ld, page_text):
 
 def parse_ram_storage(title):
     """Do not pick up accessory sizes or alternate configurations from page text."""
-    ram = re.search(r"\b(?:RAM[: ]*)?(\d{1,2})\s*GB\b", title, re.I)
+    ram = re.search(r"\bRAM[: ]*(\d{1,2})\s*GB\b", title, re.I)
+    if not ram:
+        ram = re.search(r"\b([1-9]|1\d|2[0-4])\s*GB\b", title, re.I)
     storage = re.search(r"\b(?:(32|64|128|256|512|1024|2048)\s*GB|([12])\s*TB)\b", title, re.I)
     size = (storage[1] or str(int(storage[2]) * 1024)) if storage else ""
     return (ram[1] if ram and int(ram[1]) <= 24 else ""), size
