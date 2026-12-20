@@ -159,6 +159,7 @@ def read_specs(soup):
 def get_ram_storage(name, spec):
     """Ưu tiên RAM/ROM từ tên phiên bản (bảng thông số có thể dùng chung các phiên bản), thiếu thì lấy từ bảng."""
     base = name.split(" - ")[0]
+    base = re.sub(r"\+\d+\s*GB(?=\s*/)", "", base, flags=re.I)
     ram = None
     storage = None
 

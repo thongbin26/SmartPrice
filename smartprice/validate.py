@@ -4,6 +4,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 import numpy as np
 import pandas as pd
+from .offer import url_key
 from .config import COLUMNS, REQUIRED, FEATURES, NUMERIC, BINARY, TARGET, ROW_ID, GROUP
 
 
@@ -53,6 +54,8 @@ def validate_frame(df, *, min_rows=1000, demo=False):
         errors.append("release_year inconsistent with collection date.")
     if df[FEATURES].notna().sum(axis=1).lt(5).any():
         errors.append("Some rows have fewer than 5 observed business features.")
+    if df["source_url"].dropna().map(url_key).duplicated().any():
+        errors.append("Duplicate product URL.")
     for u in df["source_url"].dropna():
         parts = urlparse(u)
         if parts.scheme not in {"http", "https"} or not parts.hostname:

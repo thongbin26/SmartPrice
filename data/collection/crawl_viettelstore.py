@@ -11,7 +11,10 @@ from pathlib import Path
 import requests
 from bs4 import BeautifulSoup
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from smartprice.config import COLUMNS, FEATURES
+from smartprice.offer import parse_ram_storage
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -254,11 +257,8 @@ def parse_product_page(url: str, delay: float, collected_at: str):
     storage_gb = parse_storage(get_spec_value(specs, ["bộ nhớ trong", "dung lượng lưu trữ", "rom"]))
     if storage_gb == "" or int(storage_gb) not in VALID_STORAGE:
         storage_gb = ""
-        m_rom = re.search(r"\b\d+\s*GB\s*/\s*(\d+\s*(?:GB|TB))\b", model_name_clean, re.I)
-        if not m_rom:
-            m_rom = re.search(r"\b(32|64|128|256|512)\s*GB\b|\b(1|2)\s*TB\b", model_name_clean, re.I)
-        if m_rom:
-            storage_gb = parse_storage(m_rom.group(0))
+        _, storage_gb = parse_ram_storage(model_name_clean)
+
 
     man_hinh_tong = get_spec_value(specs, ["màn hình", "kích thước màn hình", "màn hình rộng"])
     screen_type = parse_screen_type(get_spec_value(specs, ["công nghệ màn hình", "loại màn hình"]) or man_hinh_tong)

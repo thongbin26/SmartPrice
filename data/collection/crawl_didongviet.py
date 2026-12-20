@@ -23,6 +23,7 @@ from bs4 import BeautifulSoup
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from smartprice.config import COLUMNS
+from smartprice.offer import parse_price, parse_ram_storage
 
 # --- CẤU HÌNH ---
 RETAILER_NAME = "Di Động Việt"
@@ -172,50 +173,6 @@ def parse_brand(name: str, json_ld: dict) -> str:
     return ""
 
 
-def parse_ram_storage(text: str) -> tuple[str, str]:
-    ram, storage = "", ""
-
-    m = re.search(r"\b(\d{1,2})\s*GB\s*[/\-|]\s*(\d{2,4})\s*(GB|TB)\b", text, re.I)
-    if m:
-        ram = m.group(1)
-        val = int(m.group(2))
-        storage = str(val * 1024 if m.group(3).upper() == "TB" else val)
-        return ram, storage
-
-    m_tb = re.search(r"\b([12])\s*TB\b", text, re.I)
-    if m_tb:
-        storage = str(int(m_tb.group(1)) * 1024)
-    else:
-        m_gb = re.findall(r"\b(32|64|128|256|512)\s*GB\b", text, re.I)
-        if m_gb:
-            storage = m_gb[-1]
-
-    m_ram = re.search(r"RAM[:\s]*(\d{1,2})\s*GB", text, re.I)
-    if m_ram:
-        ram = m_ram.group(1)
-
-    return ram, storage
-
-
-def parse_price(json_ld: dict, page_text: str) -> str:
-    offers = json_ld.get("offers")
-    candidates = [offers] if isinstance(offers, dict) else (offers if isinstance(offers, list) else [])
-
-    for off in candidates:
-        if not isinstance(off, dict):
-            continue
-        price = off.get("price") or off.get("lowPrice")
-        if price is not None:
-            digits = re.sub(r"[^\d]", "", str(price))
-            if digits and int(digits) > 100_000:
-                return digits
-
-    m = re.search(r"(\d{1,2}\.\d{3}\.\d{3})\s*[₫đ]", page_text)
-    if m:
-        return m.group(1).replace(".", "")
-    return ""
-
-
 def parse_specs_from_text(full_text: str, name: str, brand: str) -> dict:
     specs = {
         "chipset": "",
@@ -271,7 +228,7 @@ def parse_specs_from_text(full_text: str, name: str, brand: str) -> dict:
         specs["front_camera_mp"] = m_front.group(1)
 
     m_chip = re.search(
-        r"(Apple A\d{2}(?:\s*Pro|\s*Bionic)?|Snapdragon\s+[A-Za-z0-9\s\+]+?|Dimensity\s+\d+[A-Za-z\s\+]*|Exynos\s+\d+|Helio\s+[A-Za-z0-9]+|Unisoc\s+[A-Za-z0-9]+)",
+        r"(Apple A\d{2}(?:\s*Pro|\s*Bionic)?|Snapdragon\s+\w+\+?(?:\s+Elite)?(?:\s+Gen\s*\d+)?|Dimensity\s+\d+[A-Za-z\s\+]*|Exynos\s+\d+|Helio\s+[A-Za-z0-9]+|Unisoc\s+[A-Za-z0-9]+)",
         full_text,
         re.I,
     )
@@ -346,7 +303,7 @@ def collect_offers() -> tuple[list[dict], dict]:
                 if not brand:
                     continue
 
-                ram_gb, storage_gb = parse_ram_storage(model_name + " " + page_text[:3000])
+                ram_gb, storage_gb = parse_ram_storage(model_name)
                 family_id = clean_model_family(model_name)
                 if not family_id:
                     continue

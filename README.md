@@ -3,8 +3,17 @@
 **Đề tài:** Xây dựng hệ thống dự đoán giá bán điện thoại thông minh tại Việt Nam bằng Machine Learning.
 
 **Nhóm:** 4 thành viên (TV1 trưởng nhóm; TV2–TV4 thành viên).  
-**Checkpoint 50%:** 10/12/2026 · **Hạn hoàn thành:** 13/01/2027.  
-**Trạng thái:** bộ khung khởi tạo, chưa thu thập dữ liệu thực, chưa huấn luyện hoặc đánh giá mô hình thực tế.
+**Checkpoint 50% · 15/12/2026** — Đã chạy baseline và so sánh mô hình trên 943 quan sát thật. Hạn cuối dự án 13/01/2027. Đây là pilot, còn thiếu ít nhất 57 quan sát để đạt mốc 1.000.
+
+## Xem nhanh kết quả
+
+[Đối chiếu PR thành viên và kết quả rà soát 20/12](docs/PR_REVIEW.md)
+
+- [Baseline trung vị và Ridge](notebooks/experiments/01_baseline_ridge.ipynb) · [EDA](notebooks/01_EDA.ipynb) · [So sánh mô hình](notebooks/04_Modeling.ipynb)
+- [Bảng tổng hợp](results/metrics/checkpoint_pilot/model_comparison.csv) · [35 kết quả theo fold](results/metrics/checkpoint_pilot/cv_folds.csv) · [Thông tin phiên bản](results/metrics/checkpoint_pilot/manifest.json)
+- [Hướng dẫn tái lập, hạn chế và việc tiếp theo](docs/CHECKPOINT.md)
+
+Sai số tuyệt đối trung bình của Dummy Median là 10,474 triệu đồng. Ridge đạt 4,024 triệu, giảm 61,6%. Random Forest đạt 3,550 triệu. Tất cả kết quả dùng cùng 5 fold trên train. Chưa đánh giá trên test.
 
 ## 1. Bắt đầu từ đây
 
