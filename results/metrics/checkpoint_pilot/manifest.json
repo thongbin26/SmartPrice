@@ -1,0 +1,30 @@
+{
+  "dataset_sha256": "667ca7ed0f518228fec1d27a7b4a971acaa0316df2071a3195239960ae06d274",
+  "split_sha256": "85239613ad1c79a26fbc6287b61a3e7ea721de216a47d4c55781ff777007275b",
+  "demo": false,
+  "pilot": true,
+  "seed": 42,
+  "group": "model_family_id",
+  "counts": {
+    "calibration": {
+      "rows": 151,
+      "families": 33
+    },
+    "test": {
+      "rows": 224,
+      "families": 43
+    },
+    "train": {
+      "rows": 568,
+      "families": 138
+    }
+  },
+  "fold_sha256": "f7eb1ea0e8293f50ee2dbf73839e68c4b433a60d87bfce36ea271c749ae598f9",
+  "versions": {
+    "sklearn": "1.9.1",
+    "numpy": "2.5.5",
+    "pandas": "2.3.3",
+    "xgboost": "3.4.1"
+  },
+  "run_id": "pilot-667ca7ed0f-85239613ad-f7eb1ea0e8"
+}
