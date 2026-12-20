@@ -1,4 +1,3 @@
-"""Copy for each approved source. This template performs no network requests."""
 import csv
 from pathlib import Path
 import sys
@@ -25,5 +24,4 @@ def save_interim(rows, retailer_slug):
     return path
 
 if __name__ == "__main__":
-    # Replace the slug in your own copy. Preserve raw data separately.
-    print(save_interim(collect_offers(), "replace-me"))
+     print(save_interim(collect_offers(), "replace-me"))
