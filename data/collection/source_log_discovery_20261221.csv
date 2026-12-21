@@ -1,0 +1,22 @@
+source,source_url,checked_on,status,owner,robots_status,permission_evidence,new_product_requests,new_valid_rows,reason
+XTmobile,https://www.xtmobile.vn/dien-thoai,2026-12-21,RESTRICTED,TV4,prior_pilot_robots_allowed,https://www.xtmobile.vn/chinh-sach-bao-mat-thong-tin,0,0,terms_require_consent_for_copy_distribution_to_third_party
+CellphoneS,https://cellphones.com.vn/mobile.html,2026-12-21,ASSIGNED,TV2,owner_log_only,https://github.com/thongbin26/SmartPrice/pull/3,0,0,existing_TV2_crawler
+Hoang_Ha_Mobile,https://hoanghamobile.com/dien-thoai-di-dong,2026-12-21,ASSIGNED,TV2,owner_log_only,https://github.com/thongbin26/SmartPrice/pull/3,0,0,existing_TV2_crawler
+The_Gioi_Di_Dong,https://www.thegioididong.com/dtdd,2026-12-21,ASSIGNED,TV3,owner_log_only,https://github.com/thongbin26/SmartPrice/pull/6,0,0,existing_TV3_crawler
+Viettel_Store,https://viettelstore.vn/dien-thoai,2026-12-21,ASSIGNED,TV3,owner_log_only,https://github.com/thongbin26/SmartPrice/pull/6,0,0,existing_TV3_crawler
+Clickbuy,https://clickbuy.com.vn/,2026-12-21,ASSIGNED,TV2,owner_log_only,https://github.com/thongbin26/SmartPrice/pull/3,0,0,existing_TV2_crawler
+Minh_Tuan_Mobile,https://minhtuanmobile.com/,2026-12-21,ASSIGNED,TV2,owner_log_only,https://minhtuanmobile.com/chinh-sach-quy-dinh-chung/,0,0,existing_TV2_crawler_and_reuse_restricted
+MediaMart,https://mediamart.vn/,2026-12-21,ASSIGNED,TV2,owner_log_only,https://github.com/thongbin26/SmartPrice/pull/3,0,0,existing_TV2_crawler
+MobileCity,https://mobilecity.vn/,2026-12-21,ASSIGNED,TV3,owner_log_only,https://github.com/thongbin26/SmartPrice/pull/6,0,0,existing_TV3_crawler
+Nguyen_Kim,https://www.nguyenkim.com/,2026-12-21,ASSIGNED,TV3,owner_log_only,https://github.com/thongbin26/SmartPrice/pull/6,0,0,existing_TV3_crawler
+FPT_Shop,https://fptshop.com.vn/dien-thoai,2026-12-21,RESTRICTED,TV4,prior_robots_allowed,https://fptshop.com.vn/ho-tro/tos,0,0,see_fptshop_expansion_gate
+Di_Dong_Viet,https://didongviet.vn/,2026-12-21,RESTRICTED,TV4,not_rechecked_terms_reviewed,https://didongviet.vn/chinh-sach-su-dung.html,0,0,terms_restrict_copying_storage_beyond_normal_browser_use
+24hStore,https://24hstore.vn/,2026-12-21,RESTRICTED,unassigned,policy_reviewed,https://24hstore.vn/chinh-sach-su-dung-ct63,0,0,terms_limit_copy_download_storage_to_personal_noncommercial_use
+Di_Dong_Moi,https://didongmoi.vn/,2026-12-21,RESTRICTED,unassigned,policy_reviewed,https://didongmoi.vn/dieu-khoan-va-dieu-kien/,0,0,terms_require_written_permission_for_commercial_or_third_party_use
+Bach_Long_Mobile,https://bachlongmobile.com/,2026-12-21,RESTRICTED,unassigned,policy_reviewed,https://bachlongmobile.com/dieu-khoan-su-dung/,0,0,terms_require_written_consent_for_copy_and_distribution
+126.vn,https://126.vn/,2026-12-21,RESTRICTED,unassigned,terms_prohibit_automated_scraping_without_permission,https://126.vn/dieu-khoan-su-dung/,0,0,explicit_bot_crawler_scraper_ban; catalog_used_phone_focused
+Duc_Huy_Mobile,https://www.duchuymobile.com/,2026-12-21,NEEDS_REVIEW,unassigned,not_verified,https://www.duchuymobile.com/dieu-khoan-su-dung,0,0,unclear_application_to_factual_price_specs_and_multi_merchant_attribution
+ShopDunk,https://shopdunk.com/iphone,2026-12-21,NEEDS_REVIEW,unassigned,robots_and_terms_inaccessible,https://shopdunk.com/chinh-sach-bao-mat,0,0,34_iphone_catalog_visible_but_terms_robots_not_verified_and_conditional_prices_present
+Dien_Thoai_102,https://dienthoai102.vn/,2026-12-21,NEEDS_REVIEW,unassigned,not_verified,https://dienthoai102.vn/dieu-khoan-su-dung,0,0,policy_and_catalog_scope_not_verified
+HnamMobile,https://www.hnammobile.com/,2026-12-21,OUT_OF_SCOPE,unassigned,not_checked_not_current_retailer,https://vietnamnet.vn/hnammobile-thong-bao-ngung-hoat-dong-tu-1-10-2025-2447138.html,0,0,retail_operations_ceased_in_2025
+Di_Dong_Thong_Minh,https://didongthongminh.vn/,2026-12-21,OUT_OF_SCOPE,TV4,prior_survey_robots_allowed,https://didongthongminh.vn/quy-che-hoat-dong,0,0,multi_merchant_platform_without_single_retailer_price
