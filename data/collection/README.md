@@ -20,3 +20,14 @@
 
 ## Báo cáo nguồn
 Mỗi người điền `source_log_template.csv` (copy sang file riêng), ghi số URL hợp lệ, số variant, số dòng, missing, thời gian, phương pháp và trạng thái quyền truy cập. `crawler_template.py` là khung ghi CSV, chưa thực hiện network. Copy thành `crawl_<retailer>.py` và hoàn thiện.
+
+## FPT Shop (TV4)
+
+The FPT collector checks `robots.txt`, reads the phone sitemap, uses a 2.5-second base delay with jitter and bounded request timeouts, records per-URL events/raw offers, and merges the interim CSV atomically. Continue with `--resume-from <events.jsonl>`; completed URLs are filtered before the batch limit. `--dry-run` refreshes and saves inventory without requesting product pages. Stop on 403, 429, 503, CAPTCHA or challenge. Raw runs remain local and should not be pushed with Git.
+
+```powershell
+uv run python data/collection/crawl_fptshop.py crawl --limit 50 --resume-from data/raw/fptshop/<run_id>/events.jsonl --tos-confirmed
+uv run python -m smartprice.validate data/interim/fptshop.csv --pilot
+```
+
+The source log and `fptshop_expansion_gate_20261221.md` contain the latest inventory, batch counts, missing rates and collection scope.
