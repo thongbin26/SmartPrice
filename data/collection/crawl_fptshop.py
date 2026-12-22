@@ -1522,7 +1522,6 @@ def main() -> None:
     p_cr.add_argument("--delay", type=float, default=DEFAULT_DELAY_SEC)
     p_cr.add_argument("--jitter", type=float, default=DEFAULT_JITTER_SEC)
     p_cr.add_argument("--use-playwright", action="store_true", help="Mở drawer Thông số kỹ thuật bằng Chromium vi-VN")
-    p_cr.add_argument("--owner", default="TV4")
     p_cr.add_argument("--tos-confirmed", action="store_true")
     p_cr.add_argument("--resume-from", help="JSONL events or raw_records checkpoint; processed URLs are skipped")
     p_cr.add_argument("--dry-run", action="store_true", help="Discover and save the URL sample without fetching product pages")

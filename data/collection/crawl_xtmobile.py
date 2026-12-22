@@ -79,11 +79,6 @@ def to_slug(text: str) -> str:
     s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode("ascii")
     return re.sub(r"[^a-z0-9]+", "-", s).strip("-")
 
-def normalize_brand(raw: Any) -> str:
-    b = clean_text(raw)
-    if not b:
-        return ""
-    return BRAND_NORMALIZE.get(b.lower(), b)
 
 def parse_vn_int(num_str: str) -> int:
     return int(re.sub(r"[.,\s]", "", num_str))
@@ -297,130 +292,92 @@ def parse_is_foldable(raw: Any) -> str:
     return ""
 
 def map_spec_items(spec_items: list[dict[str, str]], max_year: int) -> tuple[dict[str, str], list[str]]:
-    """Ánh xạ bộ 3 `{group, label, value}` từ `#drawer-container-body` sang field chuẩn."""
-    out: dict[str, str] = {}
+    """Read the XTmobile table and map only clearly labelled public specs."""
+    features: dict[str, str] = {}
     unmatched: list[str] = []
-    charge_candidates: list[tuple[int, str]] = []
+    charging: list[tuple[int, str]] = []
 
     for item in spec_items:
-        g = clean_text(item.get("group")).lower()
-        k = clean_text(item.get("label")).lower()
-        v = clean_text(item.get("value"))
-        if not k or not v:
+        group = normalize_text(item.get("group", "")).casefold()
+        label = normalize_text(item.get("label", "")).casefold()
+        value = normalize_text(item.get("value", ""))
+        key, group_key = to_slug(label), to_slug(group)
+        if not key or not value:
             continue
-        matched = False
 
-        if "ra mắt" in k:
-            if y := parse_release_year(v, max_year):
-                out.setdefault("release_year", y)
-            matched = True
-        elif "thiết kế" in g and ("kiểu dáng" in k or "thiết kế" in k):
-            if fd := parse_is_foldable(v):
-                out.setdefault("is_foldable", fd)
-                matched = True
-        elif k in ("phiên bản cpu", "chipset", "vi xử lý", "chip", "chip xử lý", "bộ xử lý"):
-            if chip := parse_chipset(v):
-                out.setdefault("chipset", chip)
-            matched = True
-        elif (g == "ram" or "bộ nhớ ram" in k or k == "ram") and "loại ram" not in k:
-            if r_val := parse_physical_ram_gb(v):
-                out.setdefault("ram_gb", r_val)
-            matched = True
-        elif "dung lượng (rom)" in k or "bộ nhớ trong" in k or k == "rom":
-            if s_val := parse_storage_gb(v):
-                out.setdefault("storage_gb", s_val)
-            matched = True
-        elif "màn hình" in g or k in ("kích thước màn hình", "công nghệ màn hình", "tấm nền", "tần số quét"):
-            if "kích thước màn hình" in k:
-                if ss := parse_screen_size(v):
-                    out.setdefault("screen_size", ss)
-                matched = True
-            elif "công nghệ màn hình" in k or "tấm nền" in k:
-                if st := parse_screen_type(v):
-                    out.setdefault("screen_type", st)
-                matched = True
-            elif "độ phân giải" in k:
-                rw, rh = parse_resolution(v)
-                if rw:
-                    out.setdefault("resolution_width", rw)
-                    out.setdefault("resolution_height", rh)
-                matched = True
-            elif "tần số quét" in k:
-                if rr := parse_refresh_rate(v):
-                    out.setdefault("refresh_rate", rr)
-                matched = True
-            elif "chuẩn màn hình" in k:
-                matched = True  # ưu tiên số pixel thật thay vì nhãn chữ FHD+/2K+
-        elif "camera sau" in g or k in ("camera sau", "camera chính"):
-            if (
-                "độ phân giải" in k
-                or "resolution" in k
-                or k in ("camera sau", "camera chính")
-                or "camera 1" in k
-                or "máy ảnh 1" in k
-            ):
-                if rc := parse_camera_mp(v):
-                    out.setdefault("rear_camera_mp", rc)
-                matched = True
-            if "chống rung" in k or "ois" in k or "tính năng" in k or "quay phim" in k:
-                if ois := parse_has_ois(v):
-                    out["has_ois"] = "1" if ois == "1" else out.get("has_ois", ois)
-                matched = True
-            elif "ois" in v.lower() or "chống rung quang học" in v.lower():
-                if ois := parse_has_ois(v):
-                    out["has_ois"] = "1" if ois == "1" else out.get("has_ois", ois)
-        elif "selfie" in g or "camera trước" in g or k in ("camera trước", "camera selfie"):
-            if (
-                "độ phân giải" in k
-                or "resolution" in k
-                or k in ("camera trước", "camera selfie")
-                or "camera selfie 1" in k
-            ):
-                if fc := parse_camera_mp(v):
-                    out.setdefault("front_camera_mp", fc)
-                matched = True
-        elif "hỗ trợ mạng" in k or "mạng di động" in k or ("kết nối" in g and "mạng" in k):
-            if g5 := parse_has_5g(v):
-                out.setdefault("has_5g", g5)
-            matched = True
-        elif "dung lượng pin" in k or (g.startswith("thông tin pin") and k == "pin"):
-            if bm := parse_battery_mah(v):
-                out.setdefault("battery_mah", bm)
-            matched = True
-        elif (
-            "sạc" in k
-            and "củ sạc kèm máy" not in k
-            and "không dây" not in k
-            and "ngược" not in k
-            and "magsafe" not in k
+        mapped = False
+        if "ra-mat" in key:
+            features["release_year"] = parse_release_year(value, max_year)
+            mapped = True
+        elif "ram" in key and "loai-ram" not in key:
+            features["ram_gb"] = parse_physical_ram_gb(value)
+            mapped = True
+        elif "rom" in key or "bo-nho-trong" in key:
+            features["storage_gb"] = parse_storage_gb(value)
+            mapped = True
+        elif key in {"chipset", "vi-xu-ly", "chip", "chip-xu-ly", "bo-xu-ly", "phien-ban-cpu"}:
+            features["chipset"] = parse_chipset(value)
+            mapped = True
+        elif "man-hinh" in key or "man-hinh" in group_key or "tam-nen" in key:
+            if "kich-thuoc" in key or key == "man-hinh-rong":
+                features["screen_size"] = parse_screen_size(value)
+            panel = parse_screen_type(value)
+            refresh = parse_refresh_rate(value)
+            if panel:
+                features["screen_type"] = panel
+            if refresh:
+                features["refresh_rate"] = refresh
+            if "phan-giai" in key or "resolution" in key:
+                width, height = parse_resolution(value)
+                camera = parse_camera_mp(value)
+                if width:
+                    features["resolution_width"] = width
+                    features["resolution_height"] = height
+                elif camera:
+                    features["rear_camera_mp"] = camera
+            mapped = True
+        elif "camera" in key or "camera" in group_key or "selfie" in key:
+            camera = parse_camera_mp(value)
+            front = any(word in f"{key} {group_key}" for word in ("truoc", "front", "selfie"))
+            if camera:
+                features["front_camera_mp" if front else "rear_camera_mp"] = camera
+            if "ois" in value.casefold() or "chong rung" in to_slug(value):
+                features["has_ois"] = "1"
+            mapped = True
+        elif "mang-di-dong" in key or "mang" in key and "ket-noi" in group_key:
+            network = parse_has_5g(value)
+            if network:
+                features["has_5g"] = network
+            mapped = True
+        elif "dung-luong-pin" in key or key == "pin":
+            features["battery_mah"] = parse_battery_mah(value)
+            mapped = True
+        elif ("sac" in key or "cong-nghe-pin" in key) and not any(
+            word in key for word in ("khong-day", "nguoc", "cu-sac-kem")
         ):
-            cw = parse_charging_watt(v)
-            if cw:
-                pri = 50
-                for idx, pk in enumerate(CHARGE_PRIORITY):
-                    if pk in k:
-                        pri = idx
-                        break
-                charge_candidates.append((pri, cw))
-                matched = True
-        elif ("hệ điều hành" in g and k in ("os", "hệ điều hành", "phiên bản")) or k in ("hệ điều hành", "phiên bản hệ điều hành"):
-            if os_v := normalize_os(v):
-                out.setdefault("os", os_v)
-            matched = True
+            watts = parse_charging_watt(value)
+            if watts:
+                charging.append((0 if "toi-da" in key else 1, watts))
+            mapped = True
+        elif "he-dieu-hanh" in key or key in {"os", "phien-ban-he-dieu-hanh"}:
+            features["os"] = normalize_os(value)
+            mapped = True
+        elif "thiet-ke" in group_key or "kieu-dang" in key:
+            features["is_foldable"] = parse_is_foldable(value)
+            mapped = True
+        elif "ois" in key or "chong-rung" in key:
+            features["has_ois"] = parse_has_ois(value)
+            mapped = True
 
-        if not matched and ("chống rung" in k or "ois" in k):
-            if ois := parse_has_ois(v):
-                out["has_ois"] = "1" if ois == "1" else out.get("has_ois", ois)
-                matched = True
-
-        if not matched:
+        if not mapped:
             unmatched.append(f"{item.get('group', '')}::{item.get('label', '')}".strip(":"))
 
-    if charge_candidates:
-        charge_candidates.sort(key=lambda x: x[0])
-        out["charging_watt"] = charge_candidates[0][1]
+    charging = [(priority, watt) for priority, watt in charging if watt]
+    if charging:
+        features["charging_watt"] = min(charging)[1]
+    return {key: value for key, value in features.items() if value}, unmatched
 
-    return out, unmatched
+
 
 BASE_URL = "https://www.xtmobile.vn"
 CATEGORY_URL = f"{BASE_URL}/dien-thoai"
@@ -697,7 +654,6 @@ def parse_product(url: str, response: requests.Response, collected_at: str) -> t
     name = normalize_text(title_node.get_text(" ", strip=True) if title_node else "")
     canonical = soup.find("link", rel="canonical")
     canonical_url = normalize_text(canonical.get("href")) if canonical else url
-    page_text = normalize_text(soup.get_text(" ", strip=True))
     if not name:
         return None, {"url": url, "title": ""}, [], "skip_no_product_title"
     product_summary = soup.select_one("#product-summary")
@@ -714,38 +670,6 @@ def parse_product(url: str, response: requests.Response, collected_at: str) -> t
     specs, labels = parse_spec_table(soup)
     features, unmatched = map_spec_items(specs, int(collected_at[:4]))
     features["screen_type"] = clean_screen_type(features.get("screen_type", ""))
-    resolution_rows = [item for item in specs if item["label"].casefold() == "độ phân giải"]
-    manually_mapped_labels: set[str] = set()
-    screen_resolution = next((item["value"] for item in resolution_rows if re.search(r"\d\s*[x×]\s*\d", item["value"], re.I)), "")
-    if screen_resolution:
-        width, height = parse_resolution(screen_resolution)
-        features["resolution_width"], features["resolution_height"] = width, height
-        manually_mapped_labels.add("độ phân giải")
-    camera_rows = [item for item in resolution_rows if re.search(r"\bMP\b", item["value"], re.I)]
-    if camera_rows:
-        features["rear_camera_mp"] = parse_camera_mp(camera_rows[0]["value"])
-        manually_mapped_labels.add("độ phân giải")
-    if len(camera_rows) > 1:
-        features["front_camera_mp"] = parse_camera_mp(camera_rows[-1]["value"])
-    for item in specs:
-        label = item["label"].casefold()
-        if label == "màn hình rộng":
-            features["screen_size"] = parse_screen_size(item["value"])
-            features["refresh_rate"] = parse_refresh_rate(item["value"])
-            manually_mapped_labels.add(label)
-        elif label == "công nghệ pin":
-            features["charging_watt"] = parse_charging_watt(item["value"])
-            manually_mapped_labels.add(label)
-        elif label == "dung lượng pin":
-            features["battery_mah"] = parse_battery_mah(item["value"])
-            manually_mapped_labels.add(label)
-        elif label == "chipset (hãng sx cpu)":
-            features["chipset"] = parse_chipset(item["value"])
-            manually_mapped_labels.add(label)
-        elif "ois" in item["value"].casefold() or "chống rung quang học" in item["value"].casefold():
-            features["has_ois"] = "1"
-            manually_mapped_labels.add(label)
-    unmatched = [label for label in unmatched if label.casefold() not in manually_mapped_labels]
     ram, storage = extract_ram_storage_from_name(name)
     ram = ram or features.get("ram_gb", "")
     storage = storage or features.get("storage_gb", "")
@@ -767,10 +691,6 @@ def parse_product(url: str, response: requests.Response, collected_at: str) -> t
         return None, raw, unmatched, "no_valid_price"
     if price <= 0:
         return None, {"url": url, "title": name}, unmatched, "no_valid_price"
-    if not any(item["label"].casefold() in {"hệ điều hành", "os"} and "không" not in item["value"].casefold() for item in specs) and features.get("os") == "":
-        # Stay conservative: OS may remain blank when it is not in the official table.
-        pass
-
     family, variant = make_family_variant(name, brand, features.get("ram_gb", ""), features.get("storage_gb", ""))
     if not family or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", family):
         return None, {"url": url, "title": name}, unmatched, "skip_invalid_model_family"
@@ -1008,7 +928,6 @@ def run(args: argparse.Namespace) -> None:
     events_path = run_dir / "events.jsonl"
     raw_path = run_dir / "raw_records.jsonl"
     selected_urls: list[str] = []
-    events: list[dict[str, object]] = []
     try:
         robots_response = checked_get(session, f"{BASE_URL}/robots.txt")
         if robots_response.status_code != 200:
@@ -1033,14 +952,12 @@ def run(args: argparse.Namespace) -> None:
                 if not allowed(parser, url):
                     event = {"url": url, "status": "skipped_robots"}
                     event_file.write(json.dumps(event, ensure_ascii=False) + "\n")
-                    events.append(event)
                     continue
                 polite_sleep(delay)
                 response = checked_get(session, url)
                 if response.status_code != 200:
                     event = {"url": url, "status": f"http_{response.status_code}"}
                     event_file.write(json.dumps(event, ensure_ascii=False) + "\n")
-                    events.append(event)
                     continue
                 page_text = response.content[:200_000].decode("utf-8", errors="replace").casefold()
                 if any(marker in page_text for marker in BLOCK_MARKERS):
@@ -1054,7 +971,6 @@ def run(args: argparse.Namespace) -> None:
                 else:
                     event = {"url": url, "status": result}
                 event_file.write(json.dumps(event, ensure_ascii=False) + "\n")
-                events.append(event)
                 print(f"[{index}/{len(selected_urls)}] {event['status']}: {url}")
     except StopSource as exc:
         print(f"Stopped safely: {exc}")
