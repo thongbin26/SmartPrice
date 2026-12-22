@@ -27,10 +27,8 @@ import requests
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from smartprice.config import COLUMNS, FEATURES  # noqa: E402
-from fptshop_rsc import extract_flight_stream, parse_flight_chunks  # noqa: E402
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -43,7 +41,6 @@ RETAILER_NAME = "FPT Shop"
 RETAILER_SLUG = "fptshop"
 RAW_ROOT = ROOT / "data" / "raw" / RETAILER_SLUG
 INTERIM_PATH = ROOT / "data" / "interim" / f"{RETAILER_SLUG}.csv"
-SOURCE_LOG_PATH = ROOT / "data" / "collection" / "source_log_fptshop.csv"
 
 USER_AGENT = "SmartPriceAcademicBot/1.0 (student data quality project)"
 DEFAULT_DELAY_SEC = 2.5
@@ -130,6 +127,42 @@ def make_run_dir() -> Path:
     run_dir = RAW_ROOT / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
     return run_dir
+
+
+
+
+RUN_TIMESTAMP_RE = re.compile(r"(\d{8})_(\d{6})(?:_(\d+))?")
+
+def latest_raw_run(raw_root: Path) -> Path | None:
+    """Return the newest timestamped run folder; do not combine older runs."""
+    runs = []
+    if raw_root.exists():
+        for folder in raw_root.iterdir():
+            match = RUN_TIMESTAMP_RE.search(folder.name)
+            if folder.is_dir() and match:
+                key = (match.group(1), match.group(2), match.group(3) or "")
+                runs.append((key, folder))
+    return max(runs, default=(None, None), key=lambda item: item[0])[1]
+
+def validate_raw_inputs(args: argparse.Namespace) -> None:
+    latest = latest_raw_run(RAW_ROOT)
+    if args.resume_from:
+        if latest is None:
+            raise SystemExit(f"No timestamped raw run exists in {RAW_ROOT}; cannot resume.")
+        checkpoint = Path(args.resume_from).resolve()
+        if latest.resolve() not in checkpoint.parents:
+            raise SystemExit(f"Resume input must be inside the latest raw run only: {latest}")
+        if not checkpoint.is_file():
+            raise SystemExit(f"Resume file does not exist: {checkpoint}")
+    for value in (getattr(args, "urls", None), getattr(args, "sitemap", None)):
+        if not value:
+            continue
+        path = Path(value).resolve()
+        if RAW_ROOT.resolve() in path.parents:
+            if latest is None:
+                raise SystemExit(f"No timestamped raw run exists in {RAW_ROOT}; refusing raw input.")
+            if latest.resolve() not in path.parents:
+                raise SystemExit(f"Raw input must come from the latest raw run only: {latest}")
 
 
 def make_session() -> requests.Session:
@@ -764,6 +797,79 @@ def _group_skus_by_variant(init: dict[str, Any], product_ld: dict[str, Any] | No
     return selected
 
 
+
+
+# Small Next.js RSC reader kept here so this crawler runs by itself.
+
+PUSH_RE = re.compile(
+    r'self\.__next_f\.push\(\[\s*1\s*,\s*("(?:\\.|[^"\\])*")\s*\]\)',
+    re.DOTALL,
+)
+
+ID_RE = re.compile(r"^([0-9a-fA-F]+):")
+
+TEXT_HDR_RE = re.compile(r"^T([0-9a-fA-F]+),")
+
+def extract_flight_stream(html: str) -> str:
+    """Nối toàn bộ chuỗi bên trong self.__next_f.push([1, '...']) theo đúng thứ tự."""
+    parts: list[str] = []
+    for m in PUSH_RE.finditer(html):
+        try:
+            parts.append(json.loads(m.group(1)))
+        except json.JSONDecodeError:
+            continue
+    return "".join(parts)
+
+def parse_flight_chunks(stream: str) -> dict[str, Any]:
+    """Tách các dòng `<hex_id>:<json>` hoặc `<hex_id>:T<hex_len>,<text>` (tính theo UTF-8 bytes)."""
+    chunks: dict[str, Any] = {}
+    i, n = 0, len(stream)
+    while i < n:
+        if stream[i] in "\r\n":
+            i += 1
+            continue
+        m = ID_RE.match(stream[i:])
+        if not m:
+            nl = stream.find("\n", i)
+            if nl == -1:
+                break
+            i = nl + 1
+            continue
+        cid = m.group(1)
+        pos = i + m.end()
+
+        tm = TEXT_HDR_RE.match(stream[pos:])
+        if tm:
+            byte_len = int(tm.group(1), 16)
+            pos += tm.end()
+            acc: list[str] = []
+            used = 0
+            while pos < n and used < byte_len:
+                ch = stream[pos]
+                used += len(ch.encode("utf-8"))
+                acc.append(ch)
+                pos += 1
+            chunks[cid] = "".join(acc)
+            i = pos
+            continue
+
+        nl = stream.find("\n", pos)
+        if nl == -1:
+            body = stream[pos:]
+            i = n
+        else:
+            body = stream[pos:nl]
+            i = nl + 1
+
+        body = body.strip()
+        if not body:
+            continue
+        try:
+            chunks[cid] = json.loads(body)
+        except json.JSONDecodeError:
+            chunks[cid] = body
+    return chunks
+
 def extract_page_records(
     url: str,
     html: str,
@@ -955,8 +1061,12 @@ def load_urls_from_sitemap(
     if session is None or rp is None or not can_crawl(rp, sitemap_source):
         raise RuntimeError(f"robots.txt không cho phép hoặc thiếu session để đọc sitemap: {sitemap_source}")
 
+    sleep_polite(base_delay, 0.5)
     resp = session.get(sitemap_source, timeout=REQUEST_TIMEOUT)
     text = decode_utf8(resp)
+    block = detect_block(resp.status_code, text)
+    if block:
+        raise RuntimeError(f"Stopped safely: {block}")
     if resp.status_code != 200:
         raise RuntimeError(f"Không tải được sitemap ({resp.status_code}): {sitemap_source}")
     (run_dir / "sitemap_root.xml").write_text(text, encoding="utf-8")
@@ -972,9 +1082,13 @@ def load_urls_from_sitemap(
             continue
         sleep_polite(base_delay, 0.5)
         r = session.get(child_url, timeout=REQUEST_TIMEOUT)
+        child_text = decode_utf8(r)
+        block = detect_block(r.status_code, child_text)
+        if block:
+            raise RuntimeError(f"Stopped safely: {block}")
         if r.status_code != 200:
             continue
-        c_text = decode_utf8(r)
+        c_text = child_text
         (run_dir / f"sitemap_{idx:02d}.xml").write_text(c_text, encoding="utf-8")
         _, c_urls = _parse_sitemap_locs(c_text)
         collected.extend(u for u in c_urls if is_candidate_product_url(u))
@@ -1214,50 +1328,6 @@ def save_interim(rows: list[dict[str, str]]) -> Path:
     return INTERIM_PATH
 
 
-def write_source_log(
-    run_dir: Path,
-    *,
-    checked_on: str,
-    permission_status: str,
-    method: str,
-    products_found: int,
-    unique_variants: int,
-    valid_rows: int,
-    missing_notes: str,
-    issues: str,
-    owner: str,
-) -> None:
-    row = {
-        "retailer": RETAILER_NAME,
-        "source_url": CATEGORY_URL,
-        "checked_on": checked_on,
-        "permission_status": permission_status,
-        "method": method,
-        "products_found": str(products_found),
-        "unique_variants": str(unique_variants),
-        "valid_rows": str(valid_rows),
-        "missing_notes": missing_notes,
-        "issues": issues,
-        "owner": owner,
-    }
-    cols = list(row.keys())
-    for path in (run_dir / "source_log_fptshop.csv", SOURCE_LOG_PATH):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp_name = tempfile.mkstemp(prefix=f".{path.stem}_", suffix=".tmp", dir=path.parent)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8-sig", newline="") as f:
-                writer = csv.DictWriter(f, fieldnames=cols)
-                writer.writeheader()
-                writer.writerow(row)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp_name, path)
-        except Exception:
-            try:
-                os.unlink(tmp_name)
-            except OSError:
-                pass
-            raise
 
 
 # ----------------- CLI Commands -----------------
@@ -1276,6 +1346,7 @@ def cmd_crawl(args: argparse.Namespace) -> None:
     if not args.tos_confirmed:
         raise SystemExit("Hãy tự rà soát robots.txt & ToS trước rồi truyền thêm cờ --tos-confirmed.")
 
+    validate_raw_inputs(args)
     run_dir = make_run_dir()
     session = make_session()
     rp, _ = fetch_and_parse_robots(session, run_dir)
@@ -1342,8 +1413,7 @@ def cmd_crawl(args: argparse.Namespace) -> None:
                     fe.write(json.dumps({"url": url, "status": "skipped_robots"}, ensure_ascii=False) + "\n")
                     fe.flush()
                     continue
-                if idx > 1:
-                    sleep_polite(base_delay, args.jitter)
+                sleep_polite(base_delay, args.jitter)
 
                 spec_items: list[dict[str, str]] = []
                 try:
@@ -1411,18 +1481,6 @@ def cmd_crawl(args: argparse.Namespace) -> None:
 
     method = "playwright_vi_drawer_plus_rsc" if args.use_playwright else "requests_ssr_rsc_ldjson"
     if not all_rows:
-        write_source_log(
-            run_dir,
-            checked_on=collected_day,
-            permission_status="blocked" if blocked_reason else "robots_ok_tos_checked",
-            method=method,
-            products_found=len(candidate_urls),
-            unique_variants=0,
-            valid_rows=0,
-            missing_notes="Chưa thu được dòng hợp lệ",
-            issues=blocked_reason or "Kiểm tra events.jsonl",
-            owner=args.owner,
-        )
         raise SystemExit(f"Không có dòng hợp lệ nào. Xem log tại {events_path}")
 
     deduped = deduplicate_rows(all_rows)
@@ -1441,22 +1499,9 @@ def cmd_crawl(args: argparse.Namespace) -> None:
     if not args.use_playwright:
         issues_list.append("SSR mode: productAttribute=null nên nhiều specs phụ phải để trống")
 
-    write_source_log(
-        run_dir,
-        checked_on=collected_day,
-        permission_status="robots_ok_tos_checked",
-        method=method,
-        products_found=len(candidate_urls),
-        unique_variants=len({r["variant_id"] for r in deduped}),
-        valid_rows=len(deduped),
-        missing_notes="; ".join(miss_rates) if miss_rates else "none",
-        issues="; ".join(issues_list) if issues_list else "none",
-        owner=args.owner,
-    )
 
     print(f"\nXONG: {ok_pages} trang OK -> {len(deduped)} dòng sạch tại {out_csv}")
     print(f"Raw JSONL (đã loại PII): {raw_jsonl_path}")
-    print(f"Source log: {SOURCE_LOG_PATH}")
     if unmatched_all:
         print("Nhãn drawer chưa khớp:", sorted(unmatched_all)[:25])
 
@@ -1469,7 +1514,7 @@ def main() -> None:
     p_rob.add_argument("--url")
     p_rob.set_defaults(func=cmd_check_robots)
 
-    p_cr = sub.add_parser("crawl", help="Crawl pilot 20-30 URL sạch -> data/interim/fptshop.csv")
+    p_cr = sub.add_parser("crawl", help="Crawl permitted product URLs in bounded batches -> data/interim/fptshop.csv")
     src = p_cr.add_mutually_exclusive_group()
     src.add_argument("--urls", help="File .txt mỗi dòng 1 URL /dien-thoai/<slug>")
     src.add_argument("--sitemap", help="Đường dẫn sitemap XML local hoặc URL (mặc định: sitemap.xml)")

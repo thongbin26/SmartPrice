@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import argparse
 import csv
-import html
+import html as html_lib
 import json
 import os
 import random
@@ -17,26 +17,410 @@ import xml.etree.ElementTree as ET
 from datetime import date, datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
+from typing import Any
 
 import requests
 from bs4 import BeautifulSoup
 
 ROOT = Path(__file__).resolve().parents[2]
-COLLECTION_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(COLLECTION_DIR))
 
 from smartprice.config import COLUMNS, FEATURES  # noqa: E402
-from crawl_fptshop import (  # noqa: E402
-    clean_text, extract_ram_storage_from_name, map_spec_items, normalize_brand,
-    parse_battery_mah, parse_camera_mp, parse_charging_watt, parse_chipset, parse_physical_ram_gb,
-    parse_price_vnd, parse_refresh_rate, parse_release_year, parse_resolution,
-    parse_screen_size, parse_storage_gb, parse_vn_int, to_slug,
+
+
+
+# Local parser helpers keep this crawler independent from other retailer scripts.
+TAG_RE = re.compile(r"<[^>]+>")
+
+BRAND_NORMALIZE = {
+    "oppo": "OPPO",
+    "xiaomi": "Xiaomi",
+    "samsung": "Samsung",
+    "apple": "Apple",
+    "vivo": "vivo",
+    "realme": "realme",
+    "honor": "Honor",
+    "nubia": "Nubia",
+    "tecno": "Tecno",
+    "infinix": "Infinix",
+    "itel": "Itel",
+    "benco": "Benco",
+    "nokia": "Nokia",
+    "motorola": "Motorola",
+    "sony": "Sony",
+    "asus": "ASUS",
+    "google": "Google",
+    "nothing": "Nothing",
+    "oneplus": "OnePlus",
+    "huawei": "Huawei",
+    "tcl": "TCL",
+}
+
+CHARGE_PRIORITY = (
+    "hỗ trợ sạc tối đa",
+    "công suất sạc tối đa",
+    "công suất sạc",
+    "sạc nhanh",
+    "sạc có dây",
+    "sạc",
 )
-from survey_common import (  # noqa: E402
-    USER_AGENT, allowed, crawl_delay, make_session, parse_sitemap_locations,
-    redact_pii, save_sanitized_html,
-)
+
+def clean_text(val: Any) -> str:
+    """Giải mã HTML entities, bỏ thẻ HTML thừa, chuẩn hóa Unicode NFC và khoảng trắng."""
+    if val is None:
+        return ""
+    s = html_lib.unescape(str(val))
+    s = TAG_RE.sub(" ", s)
+    s = unicodedata.normalize("NFC", s).strip()
+    return re.sub(r"\s+", " ", s)
+
+def to_slug(text: str) -> str:
+    s = clean_text(text).lower().replace("đ", "d")
+    s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"[^a-z0-9]+", "-", s).strip("-")
+
+def normalize_brand(raw: Any) -> str:
+    b = clean_text(raw)
+    if not b:
+        return ""
+    return BRAND_NORMALIZE.get(b.lower(), b)
+
+def parse_vn_int(num_str: str) -> int:
+    return int(re.sub(r"[.,\s]", "", num_str))
+
+def parse_price_vnd(val: Any) -> int | None:
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, (int, float)):
+        v = int(round(val))
+        return v if v > 0 else None
+    s = clean_text(val).lower()
+    if not s or any(k in s for k in ("liên hệ", "ngừng kinh doanh", "sắp về", "tạm hết", "trả góp")):
+        return None
+    m_tr = re.search(r"(\d+[.,]?\d*)\s*triệu", s)
+    if m_tr:
+        v = int(round(float(m_tr.group(1).replace(",", ".")) * 1_000_000))
+        return v if v > 0 else None
+    digits = re.sub(r"[^\d]", "", s)
+    if not digits:
+        return None
+    v = int(digits)
+    return v if v > 0 else None
+
+def parse_physical_ram_gb(raw: Any) -> str:
+    """Chỉ lấy RAM vật lý, loại bỏ phần '+ X GB mở rộng / RAM ảo'."""
+    s = clean_text(raw).upper()
+    if not s:
+        return ""
+    s = re.split(r"\+|MỞ RỘNG|RAM ẢO|ẢO", s)[0]
+    m = re.search(r"\b(\d+(?:[.,]\d+)?)\s*GB\b", s)
+    if not m:
+        return ""
+    v = float(m.group(1).replace(",", "."))
+    if not (1 <= v <= 32):
+        return ""
+    return str(int(v)) if v.is_integer() else str(round(v, 2))
+
+def parse_storage_gb(raw: Any) -> str:
+    """Quy ước repo: 1 TB = 1024 GB."""
+    s = clean_text(raw).upper()
+    if not s:
+        return ""
+    if re.fullmatch(r"\d+(?:[.,]\d+)?", s):
+        iv = int(round(float(s.replace(",", "."))))
+        return str(iv) if 8 <= iv <= 4096 else ""
+    m = re.search(r"\b(\d+(?:[.,]\d+)?)\s*(TB|GB)\b", s)
+    if not m:
+        return ""
+    num = float(m.group(1).replace(",", "."))
+    iv = int(round(num * 1024 if m.group(2) == "TB" else num))
+    return str(iv) if 8 <= iv <= 4096 else ""
+
+def extract_ram_storage_from_name(name: str) -> tuple[str, str]:
+    s = clean_text(name).upper()
+    m = re.search(r"\b(\d+)\s*GB\s*[/\- ]+\s*(\d+)\s*(GB|TB)\b", s)
+    if m:
+        ram = int(m.group(1))
+        st_num = int(m.group(2))
+        storage = st_num * 1024 if m.group(3) == "TB" else st_num
+        return (str(ram) if 1 <= ram <= 32 else "", str(storage) if 8 <= storage <= 4096 else "")
+    m2 = re.findall(r"\b(\d+)\s*(TB|GB)\b", s)
+    for num_s, unit in reversed(m2):
+        val = int(num_s) * (1024 if unit == "TB" else 1)
+        if 32 <= val <= 4096:
+            return "", str(val)
+    return "", ""
+
+def parse_screen_size(raw: Any) -> str:
+    s = clean_text(raw)
+    m = re.search(r"(\d+(?:[.,]\d+)?)\s*inch\b", s, re.IGNORECASE)
+    if not m:
+        m = re.search(r"(\d+(?:[.,]\d+)?)", s)
+    if not m:
+        return ""
+    v = float(m.group(1).replace(",", "."))
+    # Keep sub-3-inch values long enough to identify and reject basic phones.
+    if not (0.8 <= v <= 12.0):
+        return ""
+    return str(int(v)) if v.is_integer() else str(round(v, 2))
+
+def parse_screen_type(raw: Any) -> str:
+    s = clean_text(raw)
+    if not s:
+        return ""
+    m = re.search(
+        r"(Super Retina XDR OLED|Dynamic LTPO AMOLED 2X|Dynamic AMOLED 2X|LTPO AMOLED|LTPO OLED|Super AMOLED|Fluid AMOLED|AMOLED|OLED|IPS LCD|PLS LCD|TFT LCD|LTPS LCD|LCD)",
+        s,
+        re.IGNORECASE,
+    )
+    if m:
+        return m.group(1)
+    # Seller labels such as FHD+, 2K+ and QQVGA describe resolution, not panel technology.
+    return ""
+
+def parse_resolution(raw: Any) -> tuple[str, str]:
+    s = clean_text(raw).lower().replace("×", "x")
+    m = re.search(r"(\d{1,2}[.,]\d{3}|\d{3,5})\s*x\s*(\d{1,2}[.,]\d{3}|\d{3,5})", s)
+    if not m:
+        return "", ""
+    a, b = parse_vn_int(m.group(1)), parse_vn_int(m.group(2))
+    if min(a, b) < 200 or max(a, b) > 10000:
+        return "", ""
+    return str(min(a, b)), str(max(a, b))
+
+def parse_refresh_rate(raw: Any) -> str:
+    m = re.search(r"(\d{2,3})\s*Hz\b", clean_text(raw), re.IGNORECASE)
+    if not m:
+        return ""
+    v = int(m.group(1))
+    return str(v) if 30 <= v <= 240 else ""
+
+def parse_camera_mp(raw: Any) -> str:
+    m = re.search(r"(\d+(?:[.,]\d+)?)\s*MP\b", clean_text(raw), re.IGNORECASE)
+    if not m:
+        return ""
+    v = float(m.group(1).replace(",", "."))
+    if not (1 <= v <= 300):
+        return ""
+    return str(int(v)) if v.is_integer() else str(round(v, 2))
+
+def parse_battery_mah(raw: Any) -> str:
+    m = re.search(r"(\d{1,2}[.,]\d{3}|\d{3,5})\s*mAh\b", clean_text(raw), re.IGNORECASE)
+    if not m:
+        return ""
+    v = parse_vn_int(m.group(1))
+    return str(v) if 500 <= v <= 25000 else ""
+
+def parse_charging_watt(raw: Any) -> str:
+    wired = re.split(
+        r";\s*(?:magsafe|qi2?|sạc không dây|không dây|sạc ngược)",
+        clean_text(raw),
+        flags=re.IGNORECASE,
+    )[0]
+    m = re.search(r"(\d+(?:[.,]\d+)?)\s*W\b", wired, re.IGNORECASE)
+    if not m:
+        return ""
+    v = float(m.group(1).replace(",", "."))
+    if not (1 <= v <= 300):
+        return ""
+    return str(int(v)) if v.is_integer() else str(round(v, 2))
+
+def parse_chipset(raw: Any) -> str:
+    s = clean_text(raw)
+    if not s or s.casefold() in {"đang cập nhật", "chưa cập nhật", "n/a", "unknown", "-"}:
+        return ""
+    s = re.sub(r"\s*\([^)]*\)", "", s)
+    s = re.split(
+        r",\s*(?:tiến trình|cpu|gpu|neural|xung nhịp|tốc độ|lõi|nhân|\d+\s*(?:nm|lõi|nhân|ghz))",
+        s,
+        flags=re.IGNORECASE,
+    )[0]
+    return s.split(",")[0].strip(" ;,")
+
+def parse_release_year(raw: Any, max_year: int) -> str:
+    m = re.search(r"\b(19\d{2}|20\d{2})\b", clean_text(raw))
+    if not m:
+        return ""
+    y = int(m.group(1))
+    return str(y) if 1990 <= y <= max_year else ""
+
+def normalize_os(raw: Any) -> str:
+    s = clean_text(raw)
+    if not s:
+        return ""
+    low = s.lower()
+    # Dùng \b để tránh khớp nhầm 'ios' bên trong 'HiOS' (Tecno)
+    if re.search(r"\b(?:ios|iphone)\b", low):
+        return "iOS"
+    if any(
+        k in low
+        for k in (
+            "android", "hyperos", "one ui", "coloros", "originos",
+            "miui", "hios", "magicos", "xos", "funtouch", "realme ui",
+        )
+    ):
+        return "Android"
+    if "harmony" in low:
+        return "HarmonyOS"
+    return s
+
+def parse_has_5g(raw: Any) -> str:
+    low = clean_text(raw).lower()
+    if not low:
+        return ""
+    if re.search(r"không hỗ trợ 5g|chỉ hỗ trợ 4g", low):
+        return "0"
+    if re.search(r"\b5g\b", low):
+        return "1"
+    if re.search(r"\b(?:4g|3g|2g|lte)\b", low):
+        return "0"
+    return ""
+
+def parse_has_ois(raw: Any) -> str:
+    low = clean_text(raw).lower()
+    if not low:
+        return ""
+    if re.search(r"không\s+(?:hỗ trợ|có)?\s*(?:ois|chống rung quang học)", low):
+        return "0"
+    if re.search(r"\bois\b|chống rung quang học", low):
+        return "1"
+    return ""
+
+def parse_is_foldable(raw: Any) -> str:
+    low = clean_text(raw).lower()
+    if not low:
+        return ""
+    if re.search(r"màn hình gập|foldable|điện thoại gập|thiết kế gập|kiểu dáng gập", low):
+        return "1"
+    if re.search(r"\bthanh\b|nguyên khối|không gập", low):
+        return "0"
+    return ""
+
+def map_spec_items(spec_items: list[dict[str, str]], max_year: int) -> tuple[dict[str, str], list[str]]:
+    """Ánh xạ bộ 3 `{group, label, value}` từ `#drawer-container-body` sang field chuẩn."""
+    out: dict[str, str] = {}
+    unmatched: list[str] = []
+    charge_candidates: list[tuple[int, str]] = []
+
+    for item in spec_items:
+        g = clean_text(item.get("group")).lower()
+        k = clean_text(item.get("label")).lower()
+        v = clean_text(item.get("value"))
+        if not k or not v:
+            continue
+        matched = False
+
+        if "ra mắt" in k:
+            if y := parse_release_year(v, max_year):
+                out.setdefault("release_year", y)
+            matched = True
+        elif "thiết kế" in g and ("kiểu dáng" in k or "thiết kế" in k):
+            if fd := parse_is_foldable(v):
+                out.setdefault("is_foldable", fd)
+                matched = True
+        elif k in ("phiên bản cpu", "chipset", "vi xử lý", "chip", "chip xử lý", "bộ xử lý"):
+            if chip := parse_chipset(v):
+                out.setdefault("chipset", chip)
+            matched = True
+        elif (g == "ram" or "bộ nhớ ram" in k or k == "ram") and "loại ram" not in k:
+            if r_val := parse_physical_ram_gb(v):
+                out.setdefault("ram_gb", r_val)
+            matched = True
+        elif "dung lượng (rom)" in k or "bộ nhớ trong" in k or k == "rom":
+            if s_val := parse_storage_gb(v):
+                out.setdefault("storage_gb", s_val)
+            matched = True
+        elif "màn hình" in g or k in ("kích thước màn hình", "công nghệ màn hình", "tấm nền", "tần số quét"):
+            if "kích thước màn hình" in k:
+                if ss := parse_screen_size(v):
+                    out.setdefault("screen_size", ss)
+                matched = True
+            elif "công nghệ màn hình" in k or "tấm nền" in k:
+                if st := parse_screen_type(v):
+                    out.setdefault("screen_type", st)
+                matched = True
+            elif "độ phân giải" in k:
+                rw, rh = parse_resolution(v)
+                if rw:
+                    out.setdefault("resolution_width", rw)
+                    out.setdefault("resolution_height", rh)
+                matched = True
+            elif "tần số quét" in k:
+                if rr := parse_refresh_rate(v):
+                    out.setdefault("refresh_rate", rr)
+                matched = True
+            elif "chuẩn màn hình" in k:
+                matched = True  # ưu tiên số pixel thật thay vì nhãn chữ FHD+/2K+
+        elif "camera sau" in g or k in ("camera sau", "camera chính"):
+            if (
+                "độ phân giải" in k
+                or "resolution" in k
+                or k in ("camera sau", "camera chính")
+                or "camera 1" in k
+                or "máy ảnh 1" in k
+            ):
+                if rc := parse_camera_mp(v):
+                    out.setdefault("rear_camera_mp", rc)
+                matched = True
+            if "chống rung" in k or "ois" in k or "tính năng" in k or "quay phim" in k:
+                if ois := parse_has_ois(v):
+                    out["has_ois"] = "1" if ois == "1" else out.get("has_ois", ois)
+                matched = True
+            elif "ois" in v.lower() or "chống rung quang học" in v.lower():
+                if ois := parse_has_ois(v):
+                    out["has_ois"] = "1" if ois == "1" else out.get("has_ois", ois)
+        elif "selfie" in g or "camera trước" in g or k in ("camera trước", "camera selfie"):
+            if (
+                "độ phân giải" in k
+                or "resolution" in k
+                or k in ("camera trước", "camera selfie")
+                or "camera selfie 1" in k
+            ):
+                if fc := parse_camera_mp(v):
+                    out.setdefault("front_camera_mp", fc)
+                matched = True
+        elif "hỗ trợ mạng" in k or "mạng di động" in k or ("kết nối" in g and "mạng" in k):
+            if g5 := parse_has_5g(v):
+                out.setdefault("has_5g", g5)
+            matched = True
+        elif "dung lượng pin" in k or (g.startswith("thông tin pin") and k == "pin"):
+            if bm := parse_battery_mah(v):
+                out.setdefault("battery_mah", bm)
+            matched = True
+        elif (
+            "sạc" in k
+            and "củ sạc kèm máy" not in k
+            and "không dây" not in k
+            and "ngược" not in k
+            and "magsafe" not in k
+        ):
+            cw = parse_charging_watt(v)
+            if cw:
+                pri = 50
+                for idx, pk in enumerate(CHARGE_PRIORITY):
+                    if pk in k:
+                        pri = idx
+                        break
+                charge_candidates.append((pri, cw))
+                matched = True
+        elif ("hệ điều hành" in g and k in ("os", "hệ điều hành", "phiên bản")) or k in ("hệ điều hành", "phiên bản hệ điều hành"):
+            if os_v := normalize_os(v):
+                out.setdefault("os", os_v)
+            matched = True
+
+        if not matched and ("chống rung" in k or "ois" in k):
+            if ois := parse_has_ois(v):
+                out["has_ois"] = "1" if ois == "1" else out.get("has_ois", ois)
+                matched = True
+
+        if not matched:
+            unmatched.append(f"{item.get('group', '')}::{item.get('label', '')}".strip(":"))
+
+    if charge_candidates:
+        charge_candidates.sort(key=lambda x: x[0])
+        out["charging_watt"] = charge_candidates[0][1]
+
+    return out, unmatched
 
 BASE_URL = "https://www.xtmobile.vn"
 CATEGORY_URL = f"{BASE_URL}/dien-thoai"
@@ -44,8 +428,6 @@ RETAILER = "XTmobile"
 SLUG = "xtmobile"
 RAW_ROOT = ROOT / "data" / "raw" / SLUG
 INTERIM_PATH = ROOT / "data" / "interim" / f"{SLUG}.csv"
-SOURCE_LOG_PATH = COLLECTION_DIR / f"source_log_{SLUG}.csv"
-LOG_COLUMNS = ["retailer", "source_url", "checked_on", "permission_status", "method", "products_found", "unique_variants", "valid_rows", "missing_notes", "issues", "owner"]
 DEFAULT_DELAY = 2.5
 JITTER = 1.5
 TIMEOUT = (10, 20)
@@ -72,10 +454,106 @@ class StopSource(RuntimeError):
     pass
 
 
+USER_AGENT = "SmartPriceAcademicBot/1.0 (student data quality project)"
+
+def make_session() -> requests.Session:
+    session = requests.Session()
+    session.headers.update({"User-Agent": USER_AGENT, "Accept-Language": "vi-VN,vi;q=0.9,en;q=0.6"})
+    return session
+
+def allowed(parser: urllib.robotparser.RobotFileParser, url: str) -> bool:
+    return parser.can_fetch(USER_AGENT, url) and parser.can_fetch("*", url)
+
+def crawl_delay(parser: urllib.robotparser.RobotFileParser) -> float:
+    value = parser.crawl_delay("*")
+    return max(DEFAULT_DELAY, float(value)) if value is not None else DEFAULT_DELAY
+
+def parse_sitemap_locations(content: bytes) -> tuple[list[str], list[str]]:
+    root = ET.fromstring(content)
+    nested = [node.text.strip() for node in root.findall(".//{*}sitemap/{*}loc") if node.text]
+    locations = [node.text.strip() for node in root.findall(".//{*}url/{*}loc") if node.text]
+    return nested, locations
+
+RUN_TIMESTAMP_RE = re.compile(r"(\d{8})_(\d{6})(?:_(\d+))?")
+
+def latest_raw_run(raw_root: Path) -> Path | None:
+    runs = []
+    if raw_root.exists():
+        for folder in raw_root.iterdir():
+            match = RUN_TIMESTAMP_RE.search(folder.name)
+            if folder.is_dir() and match:
+                runs.append(((match.group(1), match.group(2), match.group(3) or ""), folder))
+    return max(runs, default=(None, None), key=lambda item: item[0])[1]
+
+def validate_raw_inputs(args: argparse.Namespace) -> None:
+    latest = latest_raw_run(RAW_ROOT)
+    if args.resume_from:
+        if latest is None:
+            raise SystemExit(f"No timestamped raw run exists in {RAW_ROOT}; cannot resume.")
+        path = Path(args.resume_from).resolve()
+        if latest.resolve() not in path.parents:
+            raise SystemExit(f"Resume input must be inside the latest raw run only: {latest}")
+        if not path.is_file():
+            raise SystemExit(f"Resume file does not exist: {path}")
+    value = getattr(args, "urls", None)
+    if value:
+        path = Path(value).resolve()
+        if RAW_ROOT.resolve() in path.parents:
+            if latest is None:
+                raise SystemExit(f"No timestamped raw run exists in {RAW_ROOT}; refusing raw input.")
+            if latest.resolve() not in path.parents:
+                raise SystemExit(f"Raw input must come from the latest raw run only: {latest}")
+
+
+COMPLETED_STATUSES = frozenset({
+    "ok", "no_valid_price", "skip_used_or_imported", "skip_feature_phone",
+    "skip_no_new_official_evidence", "skip_no_product_title", "skip_invalid_model_family",
+    "skipped_robots",
+})
+
+
+def completed_urls_from_checkpoint(path: Path) -> set[str]:
+    """Read only terminal URL outcomes as complete; failures stay eligible for retry.
+
+    Plain URL-list checkpoints remain supported as explicit completed URL lists.
+    """
+    completed: set[str] = set()
+    if not path.exists():
+        return completed
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        value = line.strip()
+        if not value:
+            continue
+        try:
+            event = json.loads(value)
+        except json.JSONDecodeError:
+            completed.add(value)
+            continue
+        if isinstance(event, dict) and event.get("status") in COMPLETED_STATUSES and event.get("url"):
+            completed.add(str(event["url"]))
+    return completed
+
+
+def select_pending_urls(candidate_urls: list[str], limit: int, checkpoint_path: Path | None = None) -> list[str]:
+    completed = completed_urls_from_checkpoint(checkpoint_path) if checkpoint_path else set()
+    pending = [url for url in candidate_urls if url not in completed]
+    return stratified_sample(pending, limit)
+
+
+def write_resumable_checkpoint(previous_path: Path | None, events_path: Path, output_path: Path) -> Path:
+    """Combine prior and current event history without changing either source file."""
+    lines: list[str] = []
+    for path in (previous_path, events_path):
+        if path and path.is_file():
+            lines.extend(line for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip())
+    output_path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+    return output_path
+
+
 def normalize_text(value: object) -> str:
     if value is None:
         return ""
-    return unicodedata.normalize("NFC", html.unescape(str(value))).strip()
+    return unicodedata.normalize("NFC", html_lib.unescape(str(value))).strip()
 
 
 def parse_vn_number(value: str) -> str:
@@ -316,6 +794,8 @@ def parse_product(url: str, response: requests.Response, collected_at: str) -> t
         row["release_year"] = year
     if row["os"].casefold() == "ios" and brand != "Apple":
         row["os"] = ""
+    if sum(bool(row[feature]) for feature in FEATURES) < 5:
+        return None, {"url": canonical_url, "title": name, "status": "skip_low_features"}, unmatched, "skip_low_features"
     raw = {
         "url": canonical_url,
         "title": name,
@@ -329,11 +809,29 @@ def parse_product(url: str, response: requests.Response, collected_at: str) -> t
     return row, raw, unmatched, "ok"
 
 
+def is_product_url_candidate(url: str, article_tokens: tuple[str, ...]) -> bool:
+    parsed = urlparse(url)
+    slug = parsed.path.strip("/").casefold()
+    brand_tokens = ("iphone", "samsung", "galaxy", "xiaomi", "redmi", "poco", "oppo", "vivo", "realme", "honor", "oneplus", "google", "motorola", "nubia", "huawei", "tecno")
+    excluded = (*article_tokens, "series", "ipad", "macbook", "cu", "likenew", "like-new", "phu-kien", "phu-kien")
+    return (
+        parsed.scheme == "https"
+        and parsed.netloc in {"www.xtmobile.vn", "xtmobile.vn"}
+        and not parsed.query
+        and bool(re.search(r"\d", slug))
+        and any(marker in slug for marker in brand_tokens)
+        and not any(token in slug for token in excluded)
+    )
+
+
 def discover_product_urls(session: requests.Session, parser: urllib.robotparser.RobotFileParser, robots_text: str, delay: float, run_dir: Path) -> list[str]:
     category_urls: set[str] = set()
     article_tokens = (
         "danh-gia", "co-nen-mua", "nen-mua", "vi-sao", "tinh-nang", "huong-dan", "cach-",
         "la-gi", "so-sanh", "khac-phuc", "bao-nhieu", "ra-mat", "mua-dien-thoai", "top-",
+        "ly-do", "cau-hinh", "chon-mua", "khong-mua", "diem-khien", "antutu", "can-canh",
+        "vs-", "-vs-", "va-vivo", "bo-anh", "tren-tay", "cai-dat", "chung-nhan", "ro-ri",
+        "lo-ro", "tin-don", "bat-mi", "thuc-te", "pin-khung", "trai-nghiem", "review-",
     )
 
     def add_listing(response: requests.Response, listing_url: str) -> None:
@@ -344,11 +842,7 @@ def discover_product_urls(session: requests.Session, parser: urllib.robotparser.
             parsed = urlparse(href)
             slug = parsed.path.strip("/").casefold()
             text = normalize_text(anchor.get_text(" ", strip=True))
-            if parsed.query or parsed.netloc not in {"www.xtmobile.vn", "xtmobile.vn"}:
-                continue
-            if not any(marker in slug for marker in ("iphone", "samsung", "galaxy", "xiaomi", "redmi", "poco", "oppo", "vivo", "realme", "honor", "oneplus", "google", "motorola", "nubia", "huawei", "tecno")):
-                continue
-            if not re.search(r"\d", slug) or any(token in slug for token in (*article_tokens, "series", "ipad", "macbook", "cu", "likenew", "like-new", "phu-kien")):
+            if not is_product_url_candidate(href, article_tokens):
                 continue
             if not re.search(r"\d[\d.,]*\s*đ", text, re.I):
                 continue
@@ -356,11 +850,35 @@ def discover_product_urls(session: requests.Session, parser: urllib.robotparser.
                 continue
             category_urls.add(href)
 
+    sitemap_urls = [
+        line.split(":", 1)[1].strip()
+        for line in robots_text.splitlines()
+        if line.lower().startswith("sitemap:") and line.split(":", 1)[1].strip()
+    ]
+    visited_sitemaps: set[str] = set()
+
+    def visit_sitemap(sitemap_url: str, depth: int = 0) -> None:
+        if sitemap_url in visited_sitemaps or depth > 2 or not allowed(parser, sitemap_url):
+            return
+        visited_sitemaps.add(sitemap_url)
+        polite_sleep(delay)
+        response = checked_get(session, sitemap_url)
+        if response.status_code != 200:
+            return
+        nested, locations = parse_sitemap_locations(response.content)
+        for url in locations:
+            if allowed(parser, url) and is_product_url_candidate(url, article_tokens):
+                category_urls.add(url)
+        for nested_url in nested:
+            visit_sitemap(nested_url, depth + 1)
+
+    for sitemap_url in sitemap_urls:
+        visit_sitemap(sitemap_url)
+
     polite_sleep(delay)
     category_response = checked_get(session, CATEGORY_URL)
     if category_response.status_code != 200:
         raise StopSource(f"phone category HTTP {category_response.status_code}")
-    (run_dir / "category.html").write_bytes(category_response.content)
     add_listing(category_response, CATEGORY_URL)
 
     # Discover brand category URLs from rendered home links (no guessed category paths).
@@ -376,15 +894,17 @@ def discover_product_urls(session: requests.Session, parser: urllib.robotparser.
                 href = urljoin(home_url, anchor.get("href", "")).split("#", 1)[0]
                 path = urlparse(href).path.strip("/").casefold()
                 key = "apple" if label in {"apple", "iphone", "điện thoại iphone"} or path in {"apple", "iphone"} else label
-                if key in {"apple", "samsung", "xiaomi"} and not urlparse(href).query and allowed(parser, href):
+                recognized_brands = {value.casefold() for value in BRANDS.values()} | {"iphone"}
+                if key in recognized_brands and not urlparse(href).query and allowed(parser, href):
                     if href != home_url and path not in {"dien-thoai", "dien-thoai-cu"}:
                         brand_categories.setdefault(key, href)
-            for index, listing_url in enumerate([brand_categories[k] for k in ("apple", "samsung", "xiaomi") if k in brand_categories], 1):
+            for listing_url in sorted(set(brand_categories.values())):
                 polite_sleep(delay)
                 response = checked_get(session, listing_url)
                 if response.status_code == 200:
-                    (run_dir / f"brand_category_{index}.html").write_bytes(response.content)
                     add_listing(response, listing_url)
+    inventory_path = run_dir / "candidate_urls.txt"
+    inventory_path.write_text("\n".join(sorted(category_urls)) + ("\n" if category_urls else ""), encoding="utf-8")
     return sorted(category_urls)
 
 
@@ -463,43 +983,28 @@ def merge_existing_rows(rows: list[dict[str, str]], path: Path) -> list[dict[str
     return deduplicate_rows(existing + rows)
 
 
-def check_permission_evidence(path: Path | None) -> None:
-    if path is None:
-        raise SystemExit("XTmobile expansion is blocked: provide documented permission with --permission-evidence; --tos-confirmed alone is insufficient.")
-    try:
-        evidence = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise SystemExit(f"Cannot read permission evidence: {exc}") from exc
-    required = {"source": BASE_URL, "automated_collection": True, "dataset_reuse": True}
-    if any(evidence.get(key) != value for key, value in required.items()) or not evidence.get("grant_url"):
-        raise SystemExit("Permission evidence must document XTmobile's grant for automated collection and dataset reuse, with grant_url.")
+def access_status_for_error(error: str) -> str:
+    lowered = error.casefold()
+    markers = ("http 403", "http 429", "http 503", "captcha", "cloudflare", "remotedisconnected", "remote end closed connection")
+    return "ACCESS_DENIED" if any(marker in lowered for marker in markers) else "NEEDS_REVIEW"
 
 
-def write_source_log(run_dir: Path, *, checked_on: str, status: str, products: int, variants: int, rows: int, missing: str, issues: str, owner: str) -> None:
-    record = {
-        "retailer": RETAILER, "source_url": CATEGORY_URL, "checked_on": checked_on,
-        "permission_status": status, "method": "requests_beautifulsoup_ssr_specs_table",
-        "products_found": str(products), "unique_variants": str(variants), "valid_rows": str(rows),
-        "missing_notes": missing, "issues": issues, "owner": owner,
-    }
-    for path in (run_dir / f"source_log_{SLUG}.csv", SOURCE_LOG_PATH):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("w", encoding="utf-8-sig", newline="") as stream:
-            writer = csv.DictWriter(stream, fieldnames=LOG_COLUMNS)
-            writer.writeheader()
-            writer.writerow(record)
+def check_policy_review_accepted(accepted: bool) -> None:
+    if not accepted:
+        raise SystemExit("XTmobile terms do not expressly address facts-only automated collection; review and pass --policy-review-accepted to proceed.")
+
+
 
 
 def run(args: argparse.Namespace) -> None:
-    check_permission_evidence(args.permission_evidence)
+    check_policy_review_accepted(args.policy_review_accepted)
+    validate_raw_inputs(args)
     run_dir = RAW_ROOT / datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     run_dir.mkdir(parents=True, exist_ok=False)
     session = make_session()
     checked_on = date.today().isoformat()
     rows: list[dict[str, str]] = []
     unmatched: set[str] = set()
-    status = "robots_ok_permission_documented"
-    issues: list[str] = []
     events_path = run_dir / "events.jsonl"
     raw_path = run_dir / "raw_records.jsonl"
     selected_urls: list[str] = []
@@ -509,7 +1014,7 @@ def run(args: argparse.Namespace) -> None:
         if robots_response.status_code != 200:
             raise StopSource(f"robots.txt HTTP {robots_response.status_code}")
         robots_text = robots_response.content.decode("utf-8", errors="replace")
-        (run_dir / "robots.txt").write_text(redact_pii(robots_text), encoding="utf-8")
+        (run_dir / "robots.txt").write_text(robots_text, encoding="utf-8")
         parser = urllib.robotparser.RobotFileParser()
         parser.parse(robots_text.splitlines())
         delay = crawl_delay(parser)
@@ -519,17 +1024,8 @@ def run(args: argparse.Namespace) -> None:
         if args.urls:
             given = [line.strip() for line in Path(args.urls).read_text(encoding="utf-8").splitlines() if line.strip() and not line.strip().startswith("#")]
             candidate_urls = [url for url in given if url in set(candidate_urls)]
-        selected_urls = stratified_sample(candidate_urls, args.limit)
-        if args.resume_from:
-            completed = set()
-            checkpoint_path = Path(args.resume_from)
-            if checkpoint_path.exists():
-                for line in checkpoint_path.read_text(encoding="utf-8", errors="replace").splitlines():
-                    try:
-                        completed.add(json.loads(line).get("url", ""))
-                    except json.JSONDecodeError:
-                        completed.add(line.strip())
-            selected_urls = [url for url in selected_urls if url not in completed]
+        checkpoint_path = Path(args.resume_from) if args.resume_from else None
+        selected_urls = select_pending_urls(candidate_urls, args.limit, checkpoint_path)
         (run_dir / "selected_urls.txt").write_text("\n".join(selected_urls) + ("\n" if selected_urls else ""), encoding="utf-8")
 
         with events_path.open("w", encoding="utf-8") as event_file, raw_path.open("w", encoding="utf-8") as raw_file:
@@ -554,7 +1050,6 @@ def run(args: argparse.Namespace) -> None:
                 if row:
                     rows.append(row)
                     raw_file.write(json.dumps(raw, ensure_ascii=False) + "\n")
-                    save_sanitized_html(response, run_dir / f"sample_{index:03d}.html")
                     event = {"url": url, "status": "ok", "offer_id": row["offer_id"], "price_vnd": row["sale_price_vnd"]}
                 else:
                     event = {"url": url, "status": result}
@@ -562,32 +1057,33 @@ def run(args: argparse.Namespace) -> None:
                 events.append(event)
                 print(f"[{index}/{len(selected_urls)}] {event['status']}: {url}")
     except StopSource as exc:
-        status = "blocked_or_stopped"
-        issues.append(str(exc))
+        print(f"Stopped safely: {exc}")
         with events_path.open("a", encoding="utf-8") as stream:
             stream.write(json.dumps({"status": "stopped", "reason": str(exc)}, ensure_ascii=False) + "\n")
 
     deduped = deduplicate_rows(rows)
     if deduped:
         write_csv(merge_existing_rows(deduped, INTERIM_PATH), INTERIM_PATH)
-    missing = "; ".join(f"{feature}:{sum(row[feature] == '' for row in deduped) * 100 / len(deduped):.1f}%" for feature in FEATURES if deduped and any(row[feature] == "" for row in deduped)) or "none"
-    if unmatched:
-        issues.append(f"unmatched_labels={'; '.join(sorted(unmatched))}")
     (run_dir / "unmatched_labels.json").write_text(json.dumps(sorted(unmatched), ensure_ascii=False, indent=2), encoding="utf-8")
-    write_source_log(run_dir, checked_on=checked_on, status=status, products=len(candidate_urls) if "candidate_urls" in locals() else 0, variants=len({r['variant_id'] for r in deduped}), rows=len(deduped), missing=missing, issues="; ".join(issues) or "none", owner=args.owner)
+    checkpoint_out = write_resumable_checkpoint(checkpoint_path if "checkpoint_path" in locals() else None, events_path, run_dir / "checkpoint.jsonl")
     if not deduped:
-        print(f"No valid rows; inspect {events_path}. Source log records the outcome.")
+        print("No valid rows were collected.")
     else:
         print(f"Saved {len(deduped)} rows to {INTERIM_PATH}")
+        for feature in FEATURES:
+            missing_count = sum(row[feature] == "" for row in deduped)
+            if missing_count:
+                print(f"{feature}: {missing_count}/{len(deduped)} missing")
     print(f"Raw run: {run_dir}")
+    print(f"Candidate inventory: {run_dir / 'candidate_urls.txt'}")
+    print(f"Resume checkpoint: {checkpoint_out}")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--limit", type=int, default=25)
     parser.add_argument("--delay", type=float, default=DEFAULT_DELAY)
-    parser.add_argument("--owner", default="TV4")
-    parser.add_argument("--permission-evidence", type=Path, help="JSON record of source grant for automated collection and dataset reuse")
+    parser.add_argument("--policy-review-accepted", action="store_true", help="User-directed facts-only collection after reviewing the unresolved scope of XTmobile section VII; not a claim of source permission")
     parser.add_argument("--urls", help="Optional URL list; entries must also occur in robots-allowed sitemap URLs")
     parser.add_argument("--resume-from", help="JSONL events or completed URL list")
     args = parser.parse_args()

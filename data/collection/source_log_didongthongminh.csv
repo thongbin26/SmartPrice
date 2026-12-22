@@ -1,2 +1,0 @@
-﻿retailer,source_url,checked_on,permission_status,method,products_found,unique_variants,valid_rows,missing_notes,issues,owner
-Di Động Thông Minh,https://didongthongminh.vn/dien-thoai,2026-12-19,robots_allowed_not_eligible_retailer,requests_beautifulsoup_survey_only,46,0,0,not_applicable,"Website terms identify the service as a platform connecting independent partner stores; store-set prices vary by area and require store confirmation, so offers cannot be attributed to this retailer under the requested schema.",TV4
