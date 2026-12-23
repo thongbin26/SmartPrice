@@ -150,3 +150,25 @@ def test_stateless_and_sklearn_pipeline_compatible():
     pipe.fit(X.iloc[:-2], y.iloc[:-2])
     preds = pipe.predict(X.iloc[-2:])
     assert preds.shape == (2,) and np.all(np.isfinite(preds))
+
+
+def test_ablation_presets_and_selected_features():
+    from smartprice.feature_engineering import get_recommended_features
+
+    df = load_dataset(FIXTURE)
+    X = df[MODEL_INPUT].copy()
+
+    lin_num, lin_cat = get_recommended_features("ridge")
+    assert "pixel_count" in lin_num and "phone_age_years" not in lin_num
+    assert lin_cat == ("screen_tier",)
+
+    xgb_num, xgb_cat = get_recommended_features("xgboost")
+    assert xgb_num == () and xgb_cat == ("chipset_family", "screen_tier")
+
+    rf_num, rf_cat = get_recommended_features("random_forest")
+    assert rf_num == () and rf_cat == ()
+
+    ft_sel = build_feature_transformer(selected_features=xgb_num + xgb_cat)
+    out = ft_sel.fit_transform(X)
+    assert "chipset_family" in out.columns and "screen_tier" in out.columns
+    assert "ppi" not in out.columns and "phone_age_years" not in out.columns
