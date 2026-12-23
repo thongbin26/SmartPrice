@@ -7,7 +7,9 @@ import re
 import time
 import unicodedata
 from datetime import datetime
+import sys
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import requests
 from bs4 import BeautifulSoup
 
@@ -74,7 +76,7 @@ def parse_resolution(text: str):
     m = re.search(r"(\d{3,4})\s*[xX×]\s*(\d{3,4})", str(text))
     if m:
         w, h = int(m.group(1)), int(m.group(2))
-        if w > 0 and h > 0:
+        if w >= 400 and h >= 400:
             return min(w, h), max(w, h)
     return "", ""
 
@@ -92,14 +94,14 @@ def parse_screen_type(text: str) -> str:
     return ""
 
 
-def parse_os(text: str) -> str:
+def parse_os(text: str, brand: str = "") -> str:
     if not text:
-        return ""
+        return "iOS" if brand == "Apple" else ""
     low = str(text).lower()
-    if "android" in low:
-        return "Android"
     if "ios" in low:
         return "iOS"
+    if any(k in low for k in ("android", "xiaomi", "hyperos", "miui", "originos", "coloros", "magicos")):
+        return "Android"
     return str(text).split()[0]
 
 
@@ -200,7 +202,7 @@ def parse_product_page(url: str, delay: float, collected_at: str):
     if "iphone" in model_name.lower():
         brand = "Apple"
 
-    chipset = get_spec(specs, ["chip xử lý (cpu)", "chip xử lý", "vi xử lý", "chipset", "cpu"])
+    chipset = re.sub(r"\s+", " ", get_spec(specs, ["chip xử lý (cpu)", "chip xử lý", "vi xử lý", "chipset", "cpu"])).strip()
 
     ram_gb = extract_pos_number(get_spec(specs, ["ram"]))
     if ram_gb == "":
@@ -220,15 +222,17 @@ def parse_product_page(url: str, delay: float, collected_at: str):
     res_w, res_h = parse_resolution(get_spec(specs, ["độ phân giải", "độ phân giải màn hình"]))
     man_hinh_rong = get_spec(specs, ["màn hình rộng", "kích thước màn hình"])
     screen_size = extract_pos_number(man_hinh_rong, is_float=True)
-    if screen_size != "" and not (3.0 <= float(screen_size) <= 12.0):
+    if screen_size != "" and not (4.5 <= float(screen_size) <= 10.5):
         screen_size = ""
     hz_match = re.search(r"(\d{2,3})\s*Hz", man_hinh_rong + " " + get_spec(specs, ["tần số quét"]), re.I)
     refresh_rate = int(hz_match.group(1)) if hz_match and int(hz_match.group(1)) > 0 else ""
 
     cam_sau = get_spec(specs, ["camera sau", "độ phân giải camera sau"])
     cam_truoc = get_spec(specs, ["camera trước", "độ phân giải camera trước"])
-    rear_camera_mp = extract_pos_number(cam_sau)
-    front_camera_mp = extract_pos_number(cam_truoc)
+    m_rcam = re.search(r"(\d{1,3})\s*MP", cam_sau, re.I)
+    m_fcam = re.search(r"(\d{1,3})\s*MP", cam_truoc, re.I)
+    rear_camera_mp = int(m_rcam.group(1)) if (m_rcam and int(m_rcam.group(1)) >= 5) else ""
+    front_camera_mp = int(m_fcam.group(1)) if (m_fcam and int(m_fcam.group(1)) >= 4) else ""
     cam_feat = get_spec(specs, ["tính năng camera", "tính năng camera sau"]) + " " + cam_sau
     has_ois = (
         1 if ("chống rung quang học" in cam_feat.lower() or "ois" in cam_feat.lower())
@@ -244,20 +248,23 @@ def parse_product_page(url: str, delay: float, collected_at: str):
 
     mang = get_spec(specs, ["mạng di động", "kết nối", "sim & nghe gọi"])
     text_5g = f"{model_name} {chipset} {mang}".lower()
-    if "5g" in text_5g:
+    if "4g" in model_name.lower() and "5g" not in model_name.lower():
+        has_5g = 0
+    elif "5g" in text_5g:
         has_5g = 1
     elif any(k in text_5g for k in ["4g", "lte"]):
         has_5g = 0
     else:
         has_5g = ""
 
-    is_foldable = 1 if any(w in model_name.lower() for w in ["fold", "flip", "gập"]) else 0
-    os_name = parse_os(get_spec(specs, ["hệ điều hành"]))
+    is_foldable = 1 if any(w in model_name.lower() for w in ["fold", "flip", "gập", "find n", "iphone duo"]) else 0
+    os_name = parse_os(get_spec(specs, ["hệ điều hành"]), brand)
 
     yr_str = get_spec(specs, ["thời điểm ra mắt", "năm ra mắt"])
     yr_match = re.search(r"(20\d{2})", yr_str)
     cur_year = int(collected_at[:4])
-    release_year = int(yr_match.group(1)) if (yr_match and 1990 <= int(yr_match.group(1)) <= cur_year) else ""
+    yr_val = int(yr_match.group(1)) if yr_match else None
+    release_year = yr_val if (yr_val and 2020 <= yr_val <= cur_year) else ""
 
     # Canonical slugs
     base = re.sub(r"\b\d+\s*(?:GB|TB)(?:\s*/\s*\d+\s*(?:GB|TB))?\b", "", model_name, flags=re.I).strip()

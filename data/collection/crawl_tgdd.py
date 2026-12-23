@@ -7,11 +7,19 @@ import re
 import time
 import unicodedata
 from datetime import datetime
+import sys
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import requests
 from bs4 import BeautifulSoup
 
 from smartprice.config import COLUMNS, FEATURES
+
+BRAND_MAP = {
+    "iphone": "Apple", "iphone (apple)": "Apple", "apple": "Apple",
+    "samsung": "Samsung", "xiaomi": "Xiaomi", "redmi": "Xiaomi", "poco": "Xiaomi",
+    "oppo": "OPPO", "vivo": "Vivo", "realme": "realme", "honor": "HONOR", "motorola": "Motorola",
+}
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -59,7 +67,7 @@ def parse_resolution(text: str):
     m = re.search(r"(\d{3,4})\s*[xX×]\s*(\d{3,4})", str(text))
     if m:
         w, h = int(m.group(1)), int(m.group(2))
-        if w > 0 and h > 0:
+        if w >= 400 and h >= 400:
             return min(w, h), max(w, h)
     return "", ""
 
@@ -77,14 +85,14 @@ def parse_screen_type(text: str) -> str:
     return ""
 
 
-def parse_os(text: str) -> str:
+def parse_os(text: str, brand: str = "") -> str:
     if not text:
-        return ""
+        return "iOS" if brand == "Apple" else ""
     low = str(text).lower()
-    if "android" in low:
-        return "Android"
     if "ios" in low:
         return "iOS"
+    if any(k in low for k in ("android", "xiaomi", "hyperos", "miui", "originos", "coloros", "magicos")):
+        return "Android"
     return str(text).split()[0]
 
 
@@ -156,12 +164,12 @@ def parse_product_page(url: str, delay: float, collected_at: str):
                     break
         except Exception:
             pass
-    brand = str(brand).strip()
-    if brand.lower() in ("iphone (apple)", "iphone"):
+    brand = re.sub(r"[\[\]'\"]", "", str(brand)).strip()
+    if "iphone" in model_name_clean.lower():
         brand = "Apple"
-    if not brand and model_name_clean:
-        first_word = model_name_clean.split()[0]
-        brand = "Apple" if first_word.lower() == "iphone" else first_word
+    elif not brand and model_name_clean:
+        brand = model_name_clean.split()[0]
+    brand = BRAND_MAP.get(brand.lower(), brand)
 
     chipset = ""
     for key_chip in ["chip xử lý (cpu)", "chip xử lý", "vi xử lý", "cpu", "chip"]:
@@ -189,7 +197,7 @@ def parse_product_page(url: str, delay: float, collected_at: str):
     res_w, res_h = parse_resolution(specs.get("độ phân giải màn hình", ""))
     man_hinh_rong = specs.get("màn hình rộng", "")
     screen_size = extract_pos_number(man_hinh_rong, is_float=True)
-    if screen_size != "" and not (3.0 <= float(screen_size) <= 12.0):
+    if screen_size != "" and not (4.5 <= float(screen_size) <= 10.5):
         screen_size = ""
     hz_match = re.search(r"(\d{2,3})\s*Hz", man_hinh_rong, re.I)
     refresh_rate = int(hz_match.group(1)) if hz_match and int(hz_match.group(1)) > 0 else ""
@@ -203,11 +211,16 @@ def parse_product_page(url: str, delay: float, collected_at: str):
     )
 
     pin_sac = specs.get("pin, sạc", "")
-    battery_mah = extract_pos_number(specs.get("dung lượng pin", ""))
-    if battery_mah == "" and pin_sac:
-        m_pin = re.search(r"(\d{4,5})\s*mAh", pin_sac, re.I)
-        if m_pin:
-            battery_mah = int(m_pin.group(1))
+    pin_raw = specs.get("dung lượng pin", "")
+    m_pin = re.search(r"(\d[.,]?\d{3,4})\s*mAh", f"{pin_raw} {pin_sac}", re.I)
+    if m_pin:
+        val_pin = int(re.sub(r"[^\d]", "", m_pin.group(1)))
+        battery_mah = val_pin if 1500 <= val_pin <= 15000 else ""
+    elif "giờ" in pin_raw.lower() or "video" in pin_raw.lower():
+        battery_mah = ""
+    else:
+        cand = extract_pos_number(re.sub(r"(\d)[.,](\d{3})\b", r"\1\2", pin_raw))
+        battery_mah = cand if (cand != "" and 1500 <= int(cand) <= 15000) else ""
 
     charging_watt = extract_pos_number(specs.get("hỗ trợ sạc tối đa", ""))
     if charging_watt == "" and pin_sac:
@@ -224,8 +237,8 @@ def parse_product_page(url: str, delay: float, collected_at: str):
     else:
         has_5g = ""
 
-    is_foldable = 1 if any(w in model_name_clean.lower() for w in ["fold", "flip", "gập"]) else 0
-    os_name = parse_os(specs.get("hệ điều hành", ""))
+    is_foldable = 1 if any(w in model_name_clean.lower() for w in ["fold", "flip", "gập", "find n", "iphone duo"]) else 0
+    os_name = parse_os(specs.get("hệ điều hành", ""), brand)
 
     thoi_diem = specs.get("thời điểm ra mắt", "")
     yr_match = re.search(r"(20\d{2})", thoi_diem)

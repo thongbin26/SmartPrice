@@ -7,11 +7,21 @@ import re
 import time
 import unicodedata
 from datetime import datetime
+import sys
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import requests
 from bs4 import BeautifulSoup
 
 from smartprice.config import COLUMNS, FEATURES
+
+BRAND_MAP = {
+    "iphone": "Apple", "iphone (apple)": "Apple", "apple": "Apple",
+    "samsung": "Samsung", "xiaomi": "Xiaomi", "redmi": "Xiaomi", "poco": "Xiaomi",
+    "oppo": "OPPO", "vivo": "Vivo", "iqoo": "Vivo", "realme": "realme",
+    "honor": "HONOR", "tecno": "TECNO", "motorola": "Motorola", "nubia": "Nubia", "zte": "ZTE",
+}
+VALID_STORAGE = {32, 64, 128, 256, 512, 1024, 2048}
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -56,10 +66,10 @@ def parse_storage(text: str):
 def parse_resolution(text: str):
     if not text:
         return "", ""
-    m = re.search(r"(\d{3,4})\s*[xX×]\s*(\d{3,4})", str(text))
+    m = re.search(r"(\d{3,4})\s*[xX×*]\s*(\d{3,4})", str(text))
     if m:
         w, h = int(m.group(1)), int(m.group(2))
-        if w > 0 and h > 0:
+        if w >= 400 and h >= 400:
             return min(w, h), max(w, h)
     return "", ""
 
@@ -77,14 +87,14 @@ def parse_screen_type(text: str) -> str:
     return ""
 
 
-def parse_os(text: str) -> str:
+def parse_os(text: str, brand: str = "") -> str:
     if not text:
-        return ""
+        return "iOS" if brand == "Apple" else ""
     low = str(text).lower()
-    if "android" in low:
-        return "Android"
     if "ios" in low:
         return "iOS"
+    if any(k in low for k in ("android", "xiaomi", "hyperos", "miui", "originos", "coloros", "magicos")):
+        return "Android"
     return str(text).split()[0]
 
 
@@ -131,16 +141,18 @@ def parse_product_page(url: str, delay: float, collected_at: str):
     if not model_name:
         return None, None, "no_title"
 
-    model_name_clean = re.sub(r"^Điện thoại\s+", "", model_name, flags=re.IGNORECASE).strip()
+    model_name_clean = unicodedata.normalize("NFC", model_name)
+    model_name_clean = re.sub(r"(?i)^(?:đặt\s*trước\s*|điện\s+thoại\s+)", "", model_name_clean).strip()
+    model_name_clean = re.sub(r"(?i)duoch[ií]nh", "Duo chính", model_name_clean)
     # Skip keypad feature phones (outside smartphone scope)
     if re.search(r"(?i)\b(?:masstel|nokia\s+(?:105|110|220|3210)|itel\s+it)\b", model_name_clean):
         return None, None, "feature_phone"
-    # Strip promotional suffixes from Viettel Store product titles
+    # Strip promotional suffixes from Viettel Store product titles (after NFC normalization)
     model_name_clean = re.split(
-        r"\s+(?:ưu\s+đãi|giá\s+tốt|siêu\s+mỏng|bh\s+đến|trả\s+góp|khuyến\s+mại|vn/a)",
+        r"\s+(?:ưu\s+đãi|giá\s+tốt|giá\s+từ|giảm\s+tới|giảm\s+đến|trợ\s+giá|sẵn\s+màu|siêu\s+mỏng|mỏng\s+chỉ|bh\s+đến|trả\s+góp|khuyến\s+mại|vn/a|chính\s+hãng|hãng\s+tại|tại\s+viettel)",
         model_name_clean,
         flags=re.I,
-    )[0].strip(" ,-|")
+    )[0].strip(" ,-|!")
     status_box = soup.select_one(".box-price, .detail-price, .price-box, .btn-buy, .status-product, .buy-now")
     status_text = status_box.get_text(" ", strip=True).lower() if status_box else ""
     if any(kw in status_text for kw in ["ngừng kinh doanh", "hết hàng", "hàng sắp về", "liên hệ"]):
@@ -236,70 +248,97 @@ def parse_product_page(url: str, delay: float, collected_at: str):
         except Exception:
             pass
     brand = str(brand).strip()
-    if not brand and model_name_clean:
-        first_word = model_name_clean.split()[0]
-        brand = "Apple" if first_word.lower() == "iphone" else first_word
+    if "iphone" in model_name_clean.lower():
+        brand = "Apple"
+    elif not brand and model_name_clean:
+        brand = model_name_clean.split()[0]
+    brand = BRAND_MAP.get(brand.lower(), brand)
 
-    chipset = get_spec_value(specs, ["chip xử lý", "vi xử lý", "cpu", "chipset", "chip"])
+    chipset = get_spec_value(specs, ["chipset", "chip xử lý", "vi xử lý", "cpu", "chip"])
 
     ram_gb = extract_pos_number(get_spec_value(specs, ["ram"]))
     if ram_gb == "":
-        m_ram = re.search(r"\b(\d+)\s*GB\s*/\s*\d+\s*(?:GB|TB)\b", model_name_clean, re.I)
+        m_ram = re.search(r"\b(\d+)\s*GB\s*(?:/|\s)\s*\d+\s*(?:GB|TB)\b", model_name_clean, re.I)
         if not m_ram:
             m_ram = re.search(r"\bRAM\s*(\d+)\s*GB\b", model_name_clean, re.I)
         if m_ram and int(m_ram.group(1)) > 0:
             ram_gb = int(m_ram.group(1))
 
-    VALID_STORAGE = {32, 64, 128, 256, 512, 1024, 2048}
     storage_gb = parse_storage(get_spec_value(specs, ["bộ nhớ trong", "dung lượng lưu trữ", "rom"]))
     if storage_gb == "" or int(storage_gb) not in VALID_STORAGE:
         storage_gb = ""
-        m_rom = re.search(r"\b\d+\s*GB\s*/\s*(\d+\s*(?:GB|TB))\b", model_name_clean, re.I)
-        if not m_rom:
-            m_rom = re.search(r"\b(32|64|128|256|512)\s*GB\b|\b(1|2)\s*TB\b", model_name_clean, re.I)
+        ctx = f"{model_name_clean} {url}"
+        m_rom = re.search(r"(?i)\b\d+\s*gb\s*[/\- ]\s*(32|64|128|256|512)\s*gb?\b", ctx)
         if m_rom:
-            storage_gb = parse_storage(m_rom.group(0))
+            storage_gb = int(m_rom.group(1))
+        else:
+            m_rom = re.search(r"(?i)(?:^|[^0-9])(32|64|128|256|512)\s*gb?\b", ctx)
+            if m_rom:
+                storage_gb = int(m_rom.group(1))
+            else:
+                m_tb = re.search(r"(?i)(?:^|[^0-9])(1|2)\s*tb\b", ctx)
+                if m_tb:
+                    storage_gb = int(m_tb.group(1)) * 1024
 
     man_hinh_tong = get_spec_value(specs, ["màn hình", "kích thước màn hình", "màn hình rộng"])
     screen_type = parse_screen_type(get_spec_value(specs, ["công nghệ màn hình", "loại màn hình"]) or man_hinh_tong)
     res_w, res_h = parse_resolution(get_spec_value(specs, ["độ phân giải"]) or man_hinh_tong)
     screen_size = extract_pos_number(man_hinh_tong, is_float=True)
-    if screen_size != "" and not (3.0 <= float(screen_size) <= 12.0):
+    if screen_size != "" and not (4.5 <= float(screen_size) <= 10.5):
         screen_size = ""
 
     hz_str = get_spec_value(specs, ["tần số quét"]) or man_hinh_tong
     hz_match = re.search(r"(\d{2,3})\s*Hz", hz_str, re.I)
     refresh_rate = int(hz_match.group(1)) if hz_match and int(hz_match.group(1)) > 0 else ""
 
-    cam_sau_str = get_spec_value(specs, ["camera sau", "camera chính"])
+    dpg = specs.get("độ phân giải", "")
+    cam_sau_str = get_spec_value(specs, ["camera sau", "camera chính"]) or (dpg if "mp" in dpg.lower() else "")
     cam_truoc_str = get_spec_value(specs, ["camera trước", "camera selfie"])
-    tinh_nang_cam = get_spec_value(specs, ["tính năng camera", "quay phim"]) + " " + cam_sau_str
-    rear_camera_mp = extract_pos_number(cam_sau_str)
-    front_camera_mp = extract_pos_number(cam_truoc_str)
+    tinh_nang_cam = " ".join([
+        get_spec_value(specs, ["tính năng camera", "tính năng", "quay phim"]),
+        cam_sau_str,
+    ])
+    m_rcam = re.search(r"(\d{1,3})\s*(?:\+\d+)*\s*MP", cam_sau_str, re.I)
+    rear_camera_mp = int(m_rcam.group(1)) if (m_rcam and int(m_rcam.group(1)) >= 5) else ""
+    if cam_truoc_str:
+        m_fcam = re.search(r"(\d{1,3})\s*MP", cam_truoc_str, re.I)
+        front_camera_mp = int(m_fcam.group(1)) if (m_fcam and int(m_fcam.group(1)) >= 4) else ""
+    else:
+        all_mps = [int(x) for x in re.findall(r"(\d{1,3})\s*MP", dpg, re.I) if 4 <= int(x) <= 200]
+        front_camera_mp = all_mps[-1] if len(all_mps) >= 2 else ""
     has_ois = (
-        1 if ("chống rung quang học" in tinh_nang_cam.lower() or "ois" in tinh_nang_cam.lower())
-        else (0 if cam_sau_str else "")
+        1 if ("chống rung quang" in tinh_nang_cam.lower() or "ois" in tinh_nang_cam.lower())
+        else (0 if tinh_nang_cam.strip() else "")
     )
 
     pin_str = get_spec_value(specs, ["dung lượng pin", "pin"])
     sac_str = get_spec_value(specs, ["công nghệ sạc", "hỗ trợ sạc", "sạc nhanh", "sạc"]) or pin_str
-    m_pin = re.search(r"(\d{4,5})\s*mAh", pin_str, re.I)
-    battery_mah = int(m_pin.group(1)) if m_pin else extract_pos_number(pin_str)
+    m_pin = re.search(r"(\d[.,]?\d{3,4})\s*mAh", pin_str, re.I)
+    if m_pin:
+        val_pin = int(re.sub(r"[^\d]", "", m_pin.group(1)))
+        battery_mah = val_pin if 1500 <= val_pin <= 15000 else ""
+    elif "giờ" in pin_str.lower() or "video" in pin_str.lower():
+        battery_mah = ""
+    else:
+        cand = extract_pos_number(re.sub(r"(\d)[.,](\d{3})\b", r"\1\2", pin_str))
+        battery_mah = cand if (cand != "" and 1500 <= int(cand) <= 15000) else ""
 
-    m_sac = re.search(r"(\d{2,3})\s*W", sac_str, re.I)
-    charging_watt = int(m_sac.group(1)) if m_sac and int(m_sac.group(1)) > 0 else ""
+    m_sac = re.search(r"(\d{1,3})\s*W\b", sac_str, re.I)
+    charging_watt = int(m_sac.group(1)) if m_sac and 5 <= int(m_sac.group(1)) <= 300 else ""
 
     mang_di_dong = get_spec_value(specs, ["mạng di động", "hỗ trợ 5g", "kết nối"])
+    v5 = specs.get("5g", "").strip().lower()
+    v4 = specs.get("4g", "").strip().lower()
     text_5g = f"{model_name_clean} {mang_di_dong}".lower()
-    if "5g" in text_5g:
+    if "5g" in text_5g or (v5 and not any(k in v5 for k in ("không", "no", "chưa"))):
         has_5g = 1
-    elif any(k in mang_di_dong.lower() for k in ["4g", "3g", "2g", "không hỗ trợ"]):
+    elif v4 or any(k in mang_di_dong.lower() for k in ["4g", "3g", "2g", "không hỗ trợ"]):
         has_5g = 0
     else:
         has_5g = ""
 
-    is_foldable = 1 if any(w in model_name_clean.lower() for w in ["fold", "flip", "gập"]) else 0
-    os_name = parse_os(get_spec_value(specs, ["hệ điều hành"]))
+    is_foldable = 1 if any(w in model_name_clean.lower() for w in ["fold", "flip", "gập", "find n", "iphone duo"]) else 0
+    os_name = parse_os(get_spec_value(specs, ["hệ điều hành"]), brand)
 
     thoi_diem = get_spec_value(specs, ["thời điểm ra mắt", "năm ra mắt", "ngày ra mắt"])
     yr_match = re.search(r"(20\d{2})", thoi_diem)
@@ -310,7 +349,8 @@ def parse_product_page(url: str, delay: float, collected_at: str):
         if 1990 <= yr_val <= cur_year:
             release_year = yr_val
 
-    base_name = re.sub(r"\b\d+\s*(GB|TB)(/\d+\s*(GB|TB))?\b", "", model_name_clean, flags=re.I).strip()
+    base_name = re.sub(r"\b\d+\s*(GB|TB)([/\s]\d+\s*(GB|TB))?\b", "", model_name_clean, flags=re.I)
+    base_name = re.sub(r"\s*\(NFC\)\s*", " ", base_name, flags=re.I).strip()
     family_slug = to_slug(f"{brand}-{base_name}" if not base_name.lower().startswith(brand.lower()) else base_name)
     if not family_slug:
         return None, None, "bad_slug"

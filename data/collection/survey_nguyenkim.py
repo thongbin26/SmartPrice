@@ -1,4 +1,6 @@
+"""TV3: Survey Nguyễn Kim public smartphone category pages (/dien-thoai.c?page=N)."""
 from __future__ import annotations
+
 import argparse
 import csv
 import re
