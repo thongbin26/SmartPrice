@@ -324,10 +324,7 @@ def filter_and_dedup(df):
     bhdt = df["model_name"].fillna("").map(slugify).str.contains(r"(?:^|-)bhdt(?:-|$)")
     df.loc[bhdt, "status"] = "rejected:activated_bhdt"
 
-    # Source review: exclude restricted sources and the flagged Viettel quote.
-    restricted = df["retailer"].isin(["mobilecity", "mobile-city"]) | df["source_url"].str.contains(
-        r"(?i)://(?:www\.)?mobilecity\.vn/", na=False)
-    df.loc[restricted, "status"] = "rejected:source_review"
+    # Loại báo giá Viettel đã đánh dấu sai (iPhone 15 256GB giá 4.490.000)
     suspect = df["source_url"].str.contains("iphone-15-256gb-pid317054", regex=False, na=False)
     df.loc[suspect & df[TARGET].eq(4490000), "status"] = "rejected:flagged_quote"
 
