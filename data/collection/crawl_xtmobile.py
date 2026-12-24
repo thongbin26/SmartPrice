@@ -1,4 +1,3 @@
-"""Robots-aware, conservative XTmobile smartphone pilot collector."""
 from __future__ import annotations
 
 import argparse
@@ -28,8 +27,6 @@ sys.path.insert(0, str(ROOT))
 from smartprice.config import COLUMNS, FEATURES  # noqa: E402
 
 
-
-# Local parser helpers keep this crawler independent from other retailer scripts.
 TAG_RE = re.compile(r"<[^>]+>")
 
 BRAND_NORMALIZE = {
@@ -996,7 +993,7 @@ def run(args: argparse.Namespace) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="XTmobile smartphone pilot collector")
     parser.add_argument("--limit", type=int, default=25)
     parser.add_argument("--delay", type=float, default=DEFAULT_DELAY)
     parser.add_argument("--policy-review-accepted", action="store_true", help="User-directed facts-only collection after reviewing the unresolved scope of XTmobile section VII; not a claim of source permission")
