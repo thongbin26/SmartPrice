@@ -1,8 +1,3 @@
-"""Clean v3 FPT Shop collector & mapper following SmartPrice DATA_SCHEMA v0.1.
-
-Đọc trực tiếp drawer Thông số kỹ thuật (`#shortcut` -> `#drawer-container-body [id^='spec-item-']`)
-dưới dạng bộ 3 `(group, label, value)` kết hợp `initialState` (RSC) + `ld+json` (đã loại bỏ PII).
-"""
 from __future__ import annotations
 
 import argparse
@@ -1507,7 +1502,7 @@ def cmd_crawl(args: argparse.Namespace) -> None:
 
 
 def main() -> None:
-    p = argparse.ArgumentParser(description=__doc__)
+    p = argparse.ArgumentParser(description="FPT Shop smartphone collector")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     p_rob = sub.add_parser("check-robots", help="Tải và kiểm tra robots.txt")
