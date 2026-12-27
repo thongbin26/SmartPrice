@@ -1,3 +1,4 @@
+"""TV3-01: Survey Viettel Store sitemap and robots.txt for smartphone URLs."""
 from __future__ import annotations
 
 import argparse

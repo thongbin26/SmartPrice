@@ -1,4 +1,6 @@
+"""TV3-01: Survey Thế Giới Di Động (TGDD) sitemap and robots.txt for smartphone URLs."""
 from __future__ import annotations
+
 import argparse
 import csv
 import html

@@ -14,7 +14,11 @@ from datetime import date
 import requests
 from bs4 import BeautifulSoup
 
-from crawler_template import save_interim
+if __package__:
+    from .crawler_template import save_interim
+else:
+    from crawler_template import save_interim
+from smartprice.offer_quality import ois_flag, network_flag
 from smartprice.config import COLUMNS, FEATURES
 
 TODAY = os.environ.get("CRAWL_DATE") or date.today().isoformat()  # CRAWL_DATE=YYYY-MM-DD: doc lai raw da luu
@@ -106,6 +110,8 @@ def extract_offer(url, html):
     offers = prod.get("offers") or {}
     if isinstance(offers, list):
         offers = offers[0] if offers else {}
+    if not isinstance(offers, dict) or offers.get("priceCurrency", "VND") != "VND":
+        return None, "invalid offer or currency"
     # Còn hàng phải đủ 3 dấu hiệu (đã đối chiếu trang 24/12):
     #   - ld+json availability = InStock
     #   - có nút "Mua ngay" (máy ngừng bán như Lumia 930 vẫn ghi "CÒN HÀNG" nhưng không có nút)
@@ -126,7 +132,7 @@ def extract_offer(url, html):
     if re.search(r"BHĐT|\bcũ\b|trưng bày|like new|\bdemo\b", raw_name, re.I):
         return None, "máy cũ / trưng bày / đã kích hoạt"
     price = offers.get("price")
-    if not price or float(price) <= 0:
+    if not re.fullmatch(r"[0-9]+(?:\.0+)?", str(price)) or int(str(price).split(".")[0]) <= 0:
         return None, "không có giá"
 
     # bảng thông số: tên -> danh sách giá trị (một tên có thể lặp, vd "Độ phân giải" màn hình/cam sau/cam trước)
@@ -157,18 +163,14 @@ def extract_offer(url, html):
     # "Tính năng" đầu tiên là của camera sau. Chỉ ghi 1 khi thấy OIS; không thấy thì để trống
     # (trang thường liệt kê thiếu, vd Z Fold8 Ultra có OIS nhưng không ghi)
     cam_features = spec("Tính năng", 0) or ""
-    has_ois = None
-    if "OIS" in cam_features or "chống rung quang học" in cam_features.lower():
-        has_ois = 1
+    has_ois = ois_flag(cam_features)
 
     chip = spec("Chip xử lý (CPU)")
     if chip:
         chip = re.sub(r"\s*\d+\s*nhân\s*$", "", chip).strip()
 
     network = spec("Mạng di động")
-    has_5g = None
-    if network:
-        has_5g = int("5G" in network.upper())
+    has_5g = network_flag(raw_name, network)
 
     release_year = find(r"((?:19|20)\d{2})", spec("Thời điểm ra mắt"))
     if release_year and int(release_year) > int(TODAY[:4]):
@@ -212,13 +214,13 @@ def extract_offer(url, html):
     row["charging_watt"] = find(r"(\d{1,3}(?:[.,]\d+)?)\s*W\b", spec("Hỗ trợ sạc"))
     row["has_5g"] = has_5g
     row["has_ois"] = has_ois
-    row["is_foldable"] = int(bool(re.search(r"fold|flip", slug)))
+    row["is_foldable"] = 1 if re.search(r"fold|flip", slug) else None
     row["os"] = os_name
     row["release_year"] = release_year
     row["retailer"] = "dienmaycholon"
     row["collected_at"] = TODAY
     row["source_url"] = url
-    row["sale_price_vnd"] = int(float(price))
+    row["sale_price_vnd"] = int(str(price).split(".")[0])
 
     # bỏ dòng có quá ít thông số
     so_cot_co_du_lieu = 0

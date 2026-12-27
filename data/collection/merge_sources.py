@@ -245,7 +245,9 @@ def assign_ids(df):
     # 1) family: chuẩn hóa từ family của nguồn (thiếu thì dùng tên máy)
     families = []
     for src_family, name, brand in zip(df["src_family_id"], df["model_name"], df["brand"]):
-        if pd.notna(src_family):
+        if brand == "Samsung" and re.search(r"(?i)\bS26\s*\+(?!\d)", str(name)):
+            families.append("samsung-galaxy-s26-plus")
+        elif pd.notna(src_family):
             families.append(family_slug(src_family, brand))
         else:
             families.append(family_slug(name, brand))
@@ -324,7 +326,10 @@ def filter_and_dedup(df):
     bhdt = df["model_name"].fillna("").map(slugify).str.contains(r"(?:^|-)bhdt(?:-|$)")
     df.loc[bhdt, "status"] = "rejected:activated_bhdt"
 
-    # Loại báo giá Viettel đã đánh dấu sai (iPhone 15 256GB giá 4.490.000)
+    # Source review: exclude restricted sources and the flagged Viettel quote.
+    restricted = df["retailer"].isin(["mobilecity", "mobile-city"]) | df["source_url"].str.contains(
+        r"(?i)://(?:www\.)?mobilecity\.vn/", na=False)
+    df.loc[restricted, "status"] = "rejected:source_review"
     suspect = df["source_url"].str.contains("iphone-15-256gb-pid317054", regex=False, na=False)
     df.loc[suspect & df[TARGET].eq(4490000), "status"] = "rejected:flagged_quote"
 
