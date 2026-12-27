@@ -22,3 +22,8 @@ Thumbs.db
 /backend/model/*
 !/backend/model/.gitkeep
 /tests/_demo_splits/
+
+# Local pilot partitions and repeat runs
+/data/splits/checkpoint_pilot/
+/results/metrics/baseline_only/
+/results/metrics/recheck/

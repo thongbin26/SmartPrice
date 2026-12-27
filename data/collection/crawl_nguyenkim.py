@@ -14,6 +14,8 @@ import requests
 from bs4 import BeautifulSoup
 
 from smartprice.config import COLUMNS, FEATURES
+from smartprice.offer import parse_ram_storage
+from smartprice.offer_quality import battery_mah as parse_battery_mah, operating_system, ois_flag, network_flag
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -95,14 +97,7 @@ def parse_screen_type(text: str) -> str:
 
 
 def parse_os(text: str, brand: str = "") -> str:
-    if not text:
-        return "iOS" if brand == "Apple" else ""
-    low = str(text).lower()
-    if "ios" in low:
-        return "iOS"
-    if any(k in low for k in ("android", "xiaomi", "hyperos", "miui", "originos", "coloros", "magicos")):
-        return "Android"
-    return str(text).split()[0]
+    return operating_system(text, brand)
 
 
 def get_spec(specs: dict[str, str], keys: list[str]) -> str:
@@ -212,11 +207,8 @@ def parse_product_page(url: str, delay: float, collected_at: str):
 
     storage_gb = parse_storage(get_spec(specs, ["dung lượng lưu trữ", "bộ nhớ trong", "rom"]))
     if storage_gb == "":
-        m_rom = re.search(r"\b\d+\s*GB\s*/\s*(\d+\s*(?:GB|TB))\b", model_name, re.I)
-        if not m_rom:
-            m_rom = re.search(r"\b(32|64|128|256|512)\s*GB\b|\b(1|2)\s*TB\b", model_name, re.I)
-        if m_rom:
-            storage_gb = parse_storage(m_rom.group(0))
+        _, storage_gb = parse_ram_storage(model_name)
+
 
     screen_type = parse_screen_type(get_spec(specs, ["công nghệ màn hình", "loại màn hình"]))
     res_w, res_h = parse_resolution(get_spec(specs, ["độ phân giải", "độ phân giải màn hình"]))
@@ -234,28 +226,16 @@ def parse_product_page(url: str, delay: float, collected_at: str):
     rear_camera_mp = int(m_rcam.group(1)) if (m_rcam and int(m_rcam.group(1)) >= 5) else ""
     front_camera_mp = int(m_fcam.group(1)) if (m_fcam and int(m_fcam.group(1)) >= 4) else ""
     cam_feat = get_spec(specs, ["tính năng camera", "tính năng camera sau"]) + " " + cam_sau
-    has_ois = (
-        1 if ("chống rung quang học" in cam_feat.lower() or "ois" in cam_feat.lower())
-        else (0 if cam_sau else "")
-    )
+    has_ois = ois_flag(cam_feat)
 
     pin_sac = get_spec(specs, ["pin & sạc", "pin, sạc", "dung lượng pin", "pin"])
-    m_pin = re.search(r"(\d{4,5})\s*mAh", pin_sac, re.I)
-    battery_mah = int(m_pin.group(1)) if m_pin else extract_pos_number(get_spec(specs, ["dung lượng pin"]))
+    battery_mah = parse_battery_mah(get_spec(specs, ["dung lượng pin"]), capacity_field=True) or parse_battery_mah(pin_sac)
     sac_str = get_spec(specs, ["hỗ trợ sạc tối đa", "công nghệ sạc", "sạc"]) + " " + pin_sac
     m_sac = re.search(r"(\d{1,3})\s*W\b", sac_str, re.I)
     charging_watt = int(m_sac.group(1)) if m_sac and 5 <= int(m_sac.group(1)) <= 300 else ""
 
     mang = get_spec(specs, ["mạng di động", "kết nối", "sim & nghe gọi"])
-    text_5g = f"{model_name} {chipset} {mang}".lower()
-    if "4g" in model_name.lower() and "5g" not in model_name.lower():
-        has_5g = 0
-    elif "5g" in text_5g:
-        has_5g = 1
-    elif any(k in text_5g for k in ["4g", "lte"]):
-        has_5g = 0
-    else:
-        has_5g = ""
+    has_5g = network_flag(model_name, mang)
 
     is_foldable = 1 if any(w in model_name.lower() for w in ["fold", "flip", "gập", "find n", "iphone duo"]) else 0
     os_name = parse_os(get_spec(specs, ["hệ điều hành"]), brand)
