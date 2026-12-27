@@ -245,7 +245,9 @@ def assign_ids(df):
     # 1) family: chuẩn hóa từ family của nguồn (thiếu thì dùng tên máy)
     families = []
     for src_family, name, brand in zip(df["src_family_id"], df["model_name"], df["brand"]):
-        if pd.notna(src_family):
+        if brand == "Samsung" and re.search(r"(?i)\bS26\s*\+(?!\d)", str(name)):
+            families.append("samsung-galaxy-s26-plus")
+        elif pd.notna(src_family):
             families.append(family_slug(src_family, brand))
         else:
             families.append(family_slug(name, brand))
