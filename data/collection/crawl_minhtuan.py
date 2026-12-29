@@ -13,8 +13,14 @@ import requests
 from bs4 import BeautifulSoup
 
 # dùng chung model_slug với MediaMart để cùng máy ra cùng variant_id
-from crawl_mediamart import detect_os, find, get_product, max_mp, model_slug, to_gb
-from crawler_template import save_interim
+if __package__:
+    from .crawl_mediamart import detect_os, find, get_product, max_mp, model_slug, to_gb
+else:
+    from crawl_mediamart import detect_os, find, get_product, max_mp, model_slug, to_gb
+if __package__:
+    from .crawler_template import save_interim
+else:
+    from crawler_template import save_interim
 from smartprice.config import COLUMNS, FEATURES
 
 TODAY = os.environ.get("CRAWL_DATE") or date.today().isoformat()  # CRAWL_DATE=YYYY-MM-DD: doc lai raw da luu
