@@ -1,5 +1,4 @@
 """Compare only v1.2 train offers with local source evidence. No network access."""
-import sys
 from concurrent.futures import ThreadPoolExecutor
 from importlib import import_module
 from pathlib import Path
@@ -53,8 +52,6 @@ def audit(train, data_dir):
 
 
 if __name__ == "__main__":
-    # The standalone crawlers import crawler_template from their script directory.
-    sys.path.insert(0, str(ROOT / "data/collection"))
     train, _ = read_package(ROOT / "data/splits")
     report = audit(train, ROOT / "data")
     print(report.to_string())

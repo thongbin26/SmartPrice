@@ -13,7 +13,10 @@ from datetime import date
 import requests
 from bs4 import BeautifulSoup
 
-from crawler_template import save_interim
+if __package__:
+    from .crawler_template import save_interim
+else:
+    from crawler_template import save_interim
 from smartprice.config import COLUMNS, FEATURES
 
 TODAY = os.environ.get("CRAWL_DATE") or date.today().isoformat()  # CRAWL_DATE=YYYY-MM-DD: doc lai raw da luu

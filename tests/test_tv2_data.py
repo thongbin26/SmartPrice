@@ -75,3 +75,31 @@ def test_source_evidence_requires_date_and_price(tmp_path, offers):
     assert report["url_match"] == 3
     assert report["url_date_price_match"] == 1
     assert report["html_found"] == 0
+
+
+def test_run_identity_tracks_input_and_folds():
+    from experiments.tv2_random_forest import run_id
+    values = {"train.csv": "a", "folds.csv": "b"}
+    assert run_id(values) == run_id(values)
+    for name in values:
+        assert run_id(values) != run_id({**values, name: "changed"})
+
+
+def test_invalid_manifest(tmp_path):
+    manifest = tmp_path / "SHA256SUMS.txt"
+    manifest.write_text("")
+    with pytest.raises(ValueError, match="Missing checksum"):
+        read_package(tmp_path)
+    manifest.write_text("a  train.csv\nb  train.csv")
+    with pytest.raises(ValueError, match="Duplicate checksum"):
+        read_package(tmp_path)
+
+
+def test_audit_as_imported_module(tmp_path, offers):
+    train = offers.iloc[:5].copy()
+    train["retailer"] = ["cellphones", "clickbuy", "hoangha", "mediamart", "minhtuan"]
+    (tmp_path / "interim").mkdir()
+    train.to_csv(tmp_path / "interim/sample.csv", index=False)
+    report = audit(train, tmp_path)
+    assert report.url_date_price_match.sum() == 5
+    assert report.html_found.sum() == 0

@@ -1,6 +1,8 @@
 """Run from project root with python -m experiments.tv2_random_forest."""
 import argparse
 import hashlib
+import json
+import numpy as np
 from pathlib import Path
 from time import perf_counter
 
@@ -8,7 +10,7 @@ import pandas as pd
 import sklearn
 from sklearn.base import clone
 
-from smartprice.checkpoint import ROOT, SCORES, pipelines
+from smartprice.checkpoint import ROOT, SCORES, pipelines, experiment_digest
 from smartprice.config import GROUP, MODEL_INPUT, ROW_ID, TARGET
 from smartprice.metrics import regression_metrics
 from smartprice.validate import load_dataset, validate_frame
@@ -30,9 +32,15 @@ def join_folds(train, folds):
 def read_package(folder):
     sums = {}
     for line in (folder / "SHA256SUMS.txt").read_text(encoding="utf-8-sig").splitlines():
+        if not line.strip():
+            continue
         digest, name = line.split()
+        if name in sums:
+            raise ValueError(f"Duplicate checksum for {name}")
         sums[name] = digest
     for name in ("README.txt", "train.csv", "folds.csv"):
+        if name not in sums:
+            raise ValueError(f"Missing checksum for {name}")
         if hashlib.sha256((folder / name).read_bytes()).hexdigest() != sums[name]:
             raise ValueError(f"Checksum mismatch for {name}")
     if "SmartPrice v1.2" not in (folder / "README.txt").read_text(encoding="utf-8"):
@@ -42,6 +50,13 @@ def read_package(folder):
     if errors:
         raise ValueError(errors)
     return join_folds(train, pd.read_csv(folder / "folds.csv", dtype={ROW_ID: str})), sums
+
+
+def run_id(hashes):
+    versions = {"sklearn": sklearn.__version__, "numpy": np.__version__, "pandas": pd.__version__}
+    inputs = [hashes["train.csv"], hashes["folds.csv"], experiment_digest(versions, False),
+              hashlib.sha256(Path(__file__).read_bytes()).hexdigest()]
+    return "v1.2-rf-" + hashlib.sha256(json.dumps(inputs).encode()).hexdigest()[:16]
 
 
 def evaluate(data, *, diagnostics=None):
@@ -88,10 +103,13 @@ if __name__ == "__main__":
     diagnostics = []
     result = evaluate(data, diagnostics=diagnostics)
     result["model"] = "random_forest"
-    result["run_id"] = "v1.2-rf-" + hashes["folds.csv"][:12]
+    result["run_id"] = run_id(hashes)
     result["train_sha256"] = hashes["train.csv"]
     result["folds_sha256"] = hashes["folds.csv"]
     result["sklearn"] = sklearn.__version__
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    if args.diagnostics:
+        args.diagnostics.parent.mkdir(parents=True, exist_ok=True)
     result.to_csv(args.out, index=False, mode="x", lineterminator="\n")
     if args.diagnostics:
         pd.DataFrame(diagnostics).assign(run_id=result.run_id.iloc[0]).to_csv(
