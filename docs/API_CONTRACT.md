@@ -1,25 +1,306 @@
-# 06. Hợp đồng Backend – Frontend (dự kiến)
+# 06. Hợp đồng Backend – Frontend
 
-FastAPI nạp pipeline đáng tin cậy đã serialize từ `backend/model/best_model.joblib` một lần lúc khởi động. Streamlit chỉ gọi HTTP, không nạp model trực tiếp. `backend/schemas.py` là Pydantic schema đầu vào. TV1/TV4 thống nhất phiên bản model và thứ tự/kiểu cột trước khi tích hợp.
+**Phiên bản:** v0.2, đề xuất, chờ cả nhóm thống nhất qua PR.
+**Hiện trạng:** mã trong `backend/` vẫn là starter: `/health` luôn trả 503, `/predict` trả 422 hoặc 503. Các phần dưới đây mô tả API sẽ làm, chưa phải API đang chạy.
+
+Mọi số trong các ví dụ JSON là số minh họa, không phải kết quả thực nghiệm.
+
+## Nguyên tắc
+
+- Backend nạp pipeline từ `backend/model/best_model.joblib` một lần lúc khởi động. Streamlit chỉ gọi HTTP, không nạp model và không đọc tệp dữ liệu.
+- Không trả số không có thật. Thiếu khoảng giá, thiếu giải thích hay thiếu kết quả thì trả `null`, không trả giá trị thay thế.
+- Giá luôn tính bằng VNĐ, là số nguyên. Dung lượng 1 TB ghi là 1024. Ngày theo ISO `YYYY-MM-DD`.
+- Tên cột đầu vào lấy từ `MODEL_INPUT` trong `smartprice/config.py`.
+
+| Endpoint | Việc | Cần model | Cần gói TRAIN |
+|---|---|---|---|
+| `GET /health` | Model đã sẵn sàng chưa, nếu chưa thì vì sao | | |
+| `GET /metadata` | Danh mục và miền giá trị để dựng form | chỉ cần tệp phát hành | |
+| `POST /predict` | Giá ước tính, cảnh báo, giải thích | có | |
+| `GET /analytics/market` | Thống kê thị trường từ TRAIN | | có |
+| `GET /analytics/models` | Kết quả đánh giá đã công bố | | |
+
+Hai endpoint `/analytics` chạy độc lập với model: model hỏng thì hai trang phân tích vẫn dùng được.
+
+## Phát hành và kiểm tra model
+
+`joblib` có thể chạy mã tùy ý khi nạp, nên phải kiểm mã băm trước khi nạp. Tệp mô tả đặt cạnh model không đủ tin cậy, vì ai thay được model cũng thay được nó. Mã băm vì vậy nằm trong `backend/model_release.json`, được Git theo dõi và chỉ đổi qua PR. `best_model.joblib` vẫn chia sẻ qua Drive nhóm, không commit.
+
+```json
+{
+  "model_version": "v1.0",
+  "stage": "candidate",
+  "estimator": "ridge_selected",
+  "artifact": {"file": "best_model.joblib", "sha256": "<64 ký tự hex>"},
+  "run_id": "<mã lần chạy>",
+  "training": {
+    "partition": "train",
+    "dataset_sha256": "<hex>",
+    "split_sha256": "<hex>",
+    "folds_sha256": "<hex>",
+    "offers": 650,
+    "families": 139
+  },
+  "data_as_of": "2026-12-24",
+  "input_columns": ["<MODEL_INPUT đúng thứ tự>"],
+  "libraries": {"python": "3.12", "scikit-learn": "1.9.1", "numpy": "2.5.5", "pandas": "2.3.3"},
+  "domain": "<xem GET /metadata, khóa fields>",
+  "explanation_groups": "<xem GET /metadata>",
+  "interval": null,
+  "smoke_test": {"input": "<một cấu hình hợp lệ>", "expected_prediction_vnd": 10500000}
+}
+```
+
+- `stage` là `candidate` hoặc `final`. Chỉ ghi `final` sau khi hoàn thành tuning và quy trình chốt model trong [ML_PROTOCOL](ML_PROTOCOL.md).
+- `domain` tính trên TRAIN, không dùng Calibration hay Test.
+- `libraries` ghi mọi thư viện mà pipeline cần; thêm `xgboost` nếu model dùng nó.
+
+Backend kiểm theo thứ tự sau. Bước nào hỏng thì dừng, server vẫn chạy và `/health` trả lý do tương ứng.
+
+| Bước | Kiểm tra | `reason` khi hỏng |
+|---|---|---|
+| 1 | Tệp phát hành tồn tại và đúng cấu trúc | `release_missing`, `release_invalid` |
+| 2 | `input_columns` khớp `MODEL_INPUT` | `schema_mismatch` |
+| 3 | Phiên bản thư viện khớp chính xác; Python khớp major.minor | `library_mismatch` |
+| 4 | Tệp model tồn tại | `artifact_missing` |
+| 5 | SHA-256 khớp, kiểm trước khi gọi `joblib.load` | `checksum_mismatch` |
+| 6 | Nạp được pipeline | `load_failed` |
+| 7 | Dự đoán mẫu `smoke_test` lệch không quá 1 đồng | `smoke_test_failed` |
+
+Bước 7 bắt trường hợp mã trong `smartprice/` đã đổi nhưng tệp model thì chưa.
+
+## Định dạng lỗi
+
+Mọi lỗi do API trả về dùng chung một dạng:
+
+```json
+{
+  "error": {
+    "code": "validation_error",
+    "message": "Dữ liệu nhập chưa hợp lệ.",
+    "fields": [{"field": "ram_gb", "code": "greater_than", "message": "Phải lớn hơn 0."}],
+    "request_id": "5f0c1e7a"
+  }
+}
+```
+
+| HTTP | `code` | Khi nào |
+|---|---|---|
+| 422 | `validation_error` | Sai kiểu, sai miền vật lý, thiếu trường, có trường lạ, JSON hỏng, `NaN`, `Infinity` |
+| 503 | `model_not_ready` | Model chưa qua đủ bước kiểm tra |
+| 503 | `analytics_unavailable` | Thiếu gói TRAIN hoặc tệp kết quả, hoặc sai mã băm |
+| 500 | `invalid_prediction` | Model ra giá ≤ 0, `NaN` hoặc vô hạn |
+| 500 | `inference_error` | Lỗi khác trong lúc dự đoán |
+
+- `fields` chỉ có ở lỗi 422. Lỗi không gắn với một ô cụ thể dùng `field: null`.
+- Lỗi 422 không chép lại giá trị người dùng gửi. Starter hiện trả 500 khi body chứa `NaN` hoặc `Infinity`, vì thông báo lỗi mặc định chép lại giá trị đó và không ghi được thành JSON.
+- Giá không hợp lệ thì báo lỗi, không tự nâng lên 0 hay một mức tối thiểu.
+- Log chỉ ghi `request_id`, endpoint, mã trạng thái và thời gian xử lý. Chi tiết lỗi nội bộ không trả ra ngoài.
 
 ## GET /health
-Khi model sẵn sàng: 200 với `status: "ok"`, `model_loaded: true`, `model_version`. Khi chưa có model hoặc không nạp được: 503. Starter luôn trả 503 vì chưa hoàn thiện loader. Không tuyên bố sẵn sàng chỉ vì file tồn tại.
+
+200 khi model đã qua đủ các bước kiểm tra:
+
+```json
+{"status": "ok", "model_loaded": true, "model_version": "v1.0", "stage": "candidate", "reason": null}
+```
+
+503 khi chưa sẵn sàng. Đây là endpoint duy nhất không dùng dạng lỗi chung khi trả 503:
+
+```json
+{"status": "not_ready", "model_loaded": false, "model_version": null, "stage": null, "reason": "release_missing"}
+```
+
+Không tuyên bố sẵn sàng chỉ vì tệp model tồn tại.
+
+## GET /metadata
+
+Frontend dựng form từ đây, không tự ghi cứng danh mục. Trả 200 khi tệp phát hành hợp lệ, kể cả lúc chưa nạp được model (`ready` là `false`). Không có tệp phát hành hợp lệ thì trả 503 `model_not_ready`.
+
+```json
+{
+  "model": {"ready": true, "model_version": "v1.0", "stage": "candidate", "estimator": "ridge_selected"},
+  "data": {"dataset_version": "v1.2", "partition": "train", "date_from": "2026-12-04", "date_to": "2026-12-24"},
+  "fields": {
+    "retailer": {"type": "category", "required": true, "options": [{"value": "cellphones", "label": "CellphoneS"}]},
+    "ram_gb": {"type": "number", "required": false, "unit": "GB", "train_min": 3, "train_max": 16, "max_allowed": 64},
+    "has_ois": {"type": "binary", "required": false, "train_values": [1]}
+  },
+  "min_business_features": 5,
+  "explanation_groups": [{"key": "camera", "label": "Camera", "fields": ["rear_camera_mp", "front_camera_mp"]}]
+}
+```
+
+- `options` chỉ liệt kê giá trị có từ 3 tin trở lên trong TRAIN, đúng ngưỡng `MIN_CATEGORY_COUNT` của preprocessing. Giá trị ít hơn bị gộp chung khi huấn luyện, nên model không học riêng từng giá trị đó.
+- `value` là giá trị gửi lại cho `/predict`, `label` là chữ hiện cho người dùng. Cần tách hai thứ vì dữ liệu ghi nơi bán bằng slug: gửi `the-gioi-di-dong` thì model nhận ra, gửi `Thế Giới Di Động` thì không.
+- Chipset cho phép nhập tự do: TRAIN có 207 cách ghi sau chuẩn hóa, chỉ 77 cách có từ 3 tin.
 
 ## POST /predict
-Ví dụ payload minh họa (không phải dữ liệu huấn luyện):
-```json
-{"brand":"Samsung","retailer":"CellphoneS","chipset":"Exynos 1580","ram_gb":8,"storage_gb":256,"screen_size":6.7,"screen_type":"AMOLED","refresh_rate":120,"battery_mah":5000,"has_5g":1,"release_year":2025,"collected_at":"2026-12-03"}
-```
-`collected_at` là ngày tham chiếu định giá/tuổi sản phẩm; mặc định UI lấy ngày của snapshot train để tránh quảng cáo dự báo giá hiện tại chưa được kiểm chứng. Trường không có để `null` hoặc bỏ qua; brand, retailer và ngày tham chiếu bắt buộc. Yêu cầu đủ 5 feature nghiệp vụ có giá trị, giá trị số dương và nhị phân hợp lệ.
 
-Định dạng phản hồi dự kiến (giá trị minh họa, không phải kết quả thực nghiệm):
+### Đầu vào
+
+```json
+{"brand": "Samsung", "retailer": "cellphones", "chipset": "Exynos 1580", "ram_gb": 8, "storage_gb": 256, "screen_size": 6.7, "screen_type": "AMOLED", "refresh_rate": 120, "battery_mah": 5000, "has_5g": 1, "release_year": 2025, "collected_at": "2026-12-24"}
+```
+
+- Bắt buộc: `brand`, `retailer`, `storage_gb`, `collected_at`. Tổng cộng cần ít nhất 5 feature nghiệp vụ có giá trị, tính cả `brand`, `retailer` và `storage_gb`.
+- `ram_gb` không bắt buộc: 47 trên 104 tin Apple trong TRAIN không có RAM.
+- Trường không biết thì để `null` hoặc bỏ qua. Không gửi 0 hay chuỗi rỗng thay cho giá trị thiếu.
+- `collected_at` là ngày tham chiếu. Frontend gửi `date_to` của `/metadata`, để không gợi ý rằng đây là giá hôm nay.
+- `release_year` không được sau năm của `collected_at`.
+
+Có hai mức chặn. Vượt giới hạn vật lý thì trả 422. Nằm trong giới hạn vật lý nhưng ngoài miền TRAIN thì vẫn dự đoán, kèm cảnh báo.
+
+| Trường | Miền TRAIN | Giới hạn vật lý, ngoài khoảng này trả 422 |
+|---|---|---|
+| `ram_gb` | 3 đến 16 | lớn hơn 0, tối đa 64 |
+| `storage_gb` | 64 đến 2048 | lớn hơn 0, tối đa 8192 |
+| `screen_size` | 6,1 đến 8,12 | 3 đến 15 |
+| `resolution_width` | 720 đến 2256 | lớn hơn 0, tối đa 10000 |
+| `resolution_height` | 1520 đến 3186 | lớn hơn 0, tối đa 10000 |
+| `refresh_rate` | 60 đến 185 | lớn hơn 0, tối đa 500 |
+| `rear_camera_mp` | 8 đến 200 | lớn hơn 0, tối đa 500 |
+| `front_camera_mp` | 5 đến 50 | lớn hơn 0, tối đa 200 |
+| `battery_mah` | 3149 đến 10000 | lớn hơn 0, tối đa 30000 |
+| `charging_watt` | 5 đến 120 | lớn hơn 0, tối đa 500 |
+| `release_year` | 2023 đến 2026 | từ 1990 đến năm của `collected_at` |
+
+Miền TRAIN lấy từ TRAIN v1.2. Khi chạy, Backend đọc miền này từ tệp phát hành, không ghi cứng trong mã. Giới hạn vật lý là đề xuất để nhóm góp ý.
+
+### Phản hồi 200
+
 ```json
 {
   "prediction_vnd": 10500000,
-  "prediction_interval": {"lower_vnd": 9200000, "upper_vnd": 11800000, "nominal_coverage": 0.9},
-  "top_features": [{"feature":"chipset", "contribution_vnd":1500000}],
-  "model_version":"v1.0",
-  "data_as_of":"2026-12-03"
+  "prediction_interval": null,
+  "warnings": [
+    {"code": "out_of_range", "field": "storage_gb", "message": "4096 GB nằm ngoài miền đã học, từ 64 đến 2048 GB."}
+  ],
+  "explanation": {
+    "method": "linear_shap",
+    "unit": "vnd",
+    "base_value": 12000000,
+    "contributions": [
+      {"group": "brand", "contribution": -2100000},
+      {"group": "chipset", "contribution": 1500000},
+      {"group": "camera", "contribution": -900000}
+    ]
+  },
+  "model_version": "v1.0",
+  "stage": "candidate",
+  "data_as_of": "2026-12-24"
 }
 ```
-Giải thích theo SHAP của đúng input/mô hình. Khoảng dự đoán và coverage chỉ trả khi đã hiệu chỉnh/đánh giá, không tự đặt giá trị hoặc % độ tin cậy; thống nhất với giảng viên nếu chưa đủ dữ liệu calibration. 422 cho input không hợp lệ, 503 nếu model chưa sẵn sàng. Đo end-to-end ≤10 giây. Không log thông tin nhạy cảm. Starter chưa thực hiện suy luận.
+
+**`warnings`** là danh sách, rỗng nếu không có gì. Frontend dựa vào `code`, không dò chữ trong `message`.
+
+| `code` | Nghĩa |
+|---|---|
+| `out_of_range` | Giá trị số hoặc ngày nằm ngoài miền TRAIN |
+| `rare_category` | Có trong TRAIN nhưng dưới 3 tin, bị gộp chung khi huấn luyện |
+| `unseen_category` | Chưa từng có trong TRAIN, model bỏ qua thông tin này |
+| `unseen_value` | Giá trị nhị phân chưa có trong TRAIN. TRAIN chỉ có `has_ois` bằng 1 hoặc thiếu, nên khi gửi 0 model tính như máy có OIS |
+| `explanation_unavailable` | Có giá nhưng không tính được giải thích; `explanation` là `null` |
+
+Cảnh báo xét từng trường. Một cấu hình có thể không bị cảnh báo mà vẫn lạ ở cách kết hợp các thông số.
+
+**`prediction_interval`** là `null` cho tới khi có hiệu chỉnh trên Calibration. Sau đó có dạng:
+
+```json
+{"lower_vnd": 9200000, "upper_vnd": 11800000, "nominal_coverage": 0.9, "method": "split_conformal"}
+```
+
+Mức phủ do quy trình hiệu chỉnh quyết định, không tự đặt. Không trả "độ tin cậy" cho từng dự đoán. Nếu chưa đủ dữ liệu Calibration thì nhóm thống nhất với giảng viên.
+
+**`explanation`** tính từ đúng model và đúng đầu vào của lần gọi đó.
+
+- Đóng góp của cột one-hot, cột báo thiếu và đặc trưng phái sinh được cộng về nhóm của trường gốc. Ví dụ `pixel_count` và `ppi` thuộc nhóm màn hình.
+- Trả đủ mọi nhóm; ví dụ trên chỉ ghi ba nhóm cho gọn. `base_value` cộng tất cả đóng góp phải bằng `prediction_vnd`, chênh không quá 20 đồng do làm tròn. Không thỏa thì trả `null` kèm cảnh báo `explanation_unavailable`.
+- Nếu model cuối dùng `storage_ram_ratio`, RAM và bộ nhớ gộp thành một nhóm vì đặc trưng này thuộc cả hai.
+- `unit` hiện chỉ có `vnd`. Nếu model cuối dự đoán log giá, đóng góp không còn cộng trực tiếp bằng tiền và phải sửa hợp đồng.
+- Đây là cách model tính, không phải quan hệ nhân quả.
+
+## GET /analytics/market
+
+Thống kê trên TRAIN đã kiểm mã băm. Chỉ trả số tổng hợp, không trả từng tin, ID hay URL.
+
+Tham số, tất cả tùy chọn và lặp lại được: `brand`, `retailer`, `ram_gb`, `storage_gb`. Ví dụ `?brand=Apple&brand=Samsung&ram_gb=12`. Bộ lọc cùng tên là "hoặc", khác tên là "và".
+
+```json
+{
+  "source": {"dataset_version": "v1.2", "partition": "train", "date_from": "2026-12-04", "date_to": "2026-12-24"},
+  "filters": {"brand": ["Samsung"], "retailer": [], "ram_gb": [], "storage_gb": []},
+  "counts": {"offers": 40, "variants": 12, "families": 6, "retailers": 8},
+  "price": {"median_vnd": 9900000, "q1_vnd": 6100000, "q3_vnd": 15000000},
+  "histogram": {"bin_width_vnd": 4000000, "bins": [{"from_vnd": 0, "to_vnd": 4000000, "offers": 7}]},
+  "by_brand": [{"key": "Samsung", "offers": 40, "variants": 12, "families": 6, "median_vnd": 9900000, "q1_vnd": 6100000, "q3_vnd": 15000000}],
+  "by_retailer": [],
+  "by_ram_storage": [{"ram_gb": 8, "storage_gb": 256, "offers": 3, "variants": 2, "families": 2, "median_vnd": null, "q1_vnd": null, "q3_vnd": null}],
+  "by_release_year": {"missing_offers": 21, "items": []}
+}
+```
+
+- Tính lại trên server theo từng bộ lọc, vì không suy ra được trung vị chung từ các trung vị đã gộp.
+- Nhóm dưới 5 tin vẫn trả số đếm nhưng trung vị và tứ phân vị là `null`. Tổng sau lọc dưới 5 tin thì `price` và `histogram` cũng là `null`.
+- Bộ lọc không khớp tin nào trả 200 với số đếm bằng 0. Giá trị lọc sai kiểu trả 422.
+- Luôn trả cả số tin, số cấu hình và số dòng máy, vì các tin của cùng một máy không độc lập.
+- Số tin theo nơi bán phản ánh phần nhóm thu thập được, không phải thị phần. Giá là giá niêm yết lúc thu thập, không phải giá hiện tại.
+
+Backend đọc gói TRAIN từ thư mục trong biến môi trường `SMARTPRICE_TRAIN_DIR`, mặc định `data/splits`.
+
+## GET /analytics/models
+
+Đọc các tệp đã công bố trong `results/metrics/` và kiểm tính khớp trước khi trả. Không huấn luyện lại khi có yêu cầu.
+
+```json
+{
+  "run_id": "<mã lần chạy>",
+  "partition": "train",
+  "candidate": "ridge_selected",
+  "baseline": "dummy_median",
+  "models": [
+    {"model": "ridge_selected", "mae_vnd_mean": 4000000, "mae_vnd_std": 800000, "rmse_vnd_mean": 5200000, "r2_mean": 0.8, "mape_pct_mean": 38.0, "train_mae_vnd_mean": 2100000, "mae_gain_pct": 60.0, "fold_mae_vnd": [4000000, 5000000, 4000000, 3000000, 4000000]}
+  ],
+  "tuning": null,
+  "error_analysis": null,
+  "global_importance": null,
+  "interval_evaluation": null,
+  "test": null
+}
+```
+
+Năm khóa cuối là `null` cho tới khi có tệp kết quả hợp lệ. Frontend hiện "chưa có kết quả", không hiện số thay thế. Cấu trúc bên trong từng khóa sẽ chốt cùng người bàn giao, trong PR đưa kết quả đó vào repo.
+
+## Thời gian chờ và đo hiệu năng
+
+- Frontend đặt thời gian chờ: 5 giây cho `/health`, 10 giây cho các endpoint còn lại. Backend không ngắt giữa chừng một lần dự đoán đang chạy, nên giới hạn này phải nằm ở phía gọi.
+- Yêu cầu: từ lúc bấm nút tới lúc hiện kết quả không quá 10 giây. Đo riêng lần gọi đầu sau khi khởi động và ít nhất 30 lần gọi sau đó; ghi trung vị, p95, lớn nhất và cấu hình máy đo.
+
+## TV4 bàn giao
+
+1. `best_model.joblib`: cả pipeline, nhận DataFrame có đủ cột `MODEL_INPUT`. Transformer tự viết phải nằm trong `smartprice/`.
+2. Thông tin để điền `backend/model_release.json`, gồm mã lần chạy, tham số và phiên bản thư viện.
+3. Một đầu vào mẫu và giá dự đoán tương ứng cho `smoke_test`.
+4. Bảng so sánh trước và sau tuning trên đúng 5 fold đã khóa trong `folds.csv`, ví dụ dùng `PredefinedSplit`. Không gọi lại `GroupKFold` để chia: với phiên bản thư viện đã khóa, kết quả chia khác `folds.csv`.
+
+TV1 tạo tệp phát hành, tính mã băm và mở PR.
+
+## Test cần có
+
+- 422: thiếu trường, sai kiểu, vượt giới hạn vật lý, trường lạ, JSON hỏng, `NaN`, `Infinity`.
+- 503: từng `reason` trong bảng kiểm tra model; sai mã băm thì `joblib.load` không được gọi.
+- 500: model giả trong test trả giá âm, 0, `NaN`, vô hạn, hoặc ném lỗi.
+- 200: từng loại cảnh báo; đóng góp cộng lại đúng giá; `prediction_interval` là `null` khi chưa hiệu chỉnh.
+- `/analytics`: thiếu gói TRAIN, sai mã băm, lọc rỗng, nhóm dưới 5 tin; vẫn chạy khi model hỏng.
+- Frontend: hết thời gian chờ, mất kết nối, phản hồi không phải JSON.
+
+## Thay đổi so với v0.1
+
+| v0.1 | v0.2 |
+|---|---|
+| `top_features` | Đổi thành `explanation`, trả đủ nhóm và giá trị gốc |
+| Bắt buộc `brand`, `retailer`, `collected_at` | Thêm `storage_gb` |
+| Không có giới hạn trên cho số | Có giới hạn vật lý và cảnh báo ngoài miền |
+| Lỗi theo mặc định của FastAPI (`detail`) | Dạng `error` chung |
+| `/health` có `artifact_exists` (trong starter) | Thay bằng `reason` |
+| Hai endpoint | Thêm `/metadata`, `/analytics/market`, `/analytics/models` |
