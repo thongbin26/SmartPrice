@@ -1,8 +1,12 @@
+import json
+
 import pandas as pd
 import pytest
 from sklearn.base import clone
 
 from experiments.tv1_evaluation import METRICS, candidates, run, summarize
+from experiments.tv1_verify import read_report
+from smartprice.checkpoint import ROOT
 
 
 def test_cv_candidates():
@@ -27,3 +31,27 @@ def test_mae_ranking_and_sample_std():
 def test_reject_existing_output(tmp_path):
     with pytest.raises(FileExistsError):
         run(tmp_path / "missing", tmp_path)
+
+
+@pytest.mark.parametrize("fault", ["fold", "size", "score", "summary", "candidate", "partition", "run"])
+def test_report_integrity(tmp_path, fault):
+    meta, cv, summary = read_report(ROOT / "results/metrics")
+    if fault == "fold":
+        cv.loc[0, "fold"] = 6
+    elif fault == "size":
+        cv.loc[0, "n_val"] = 129
+    elif fault == "score":
+        cv.loc[0, "mae_vnd"] = float("inf")
+    elif fault == "summary":
+        summary.loc[1, "mae_vnd_std"] += 100
+    elif fault == "candidate":
+        meta["candidate"] = summary.iloc[1].model
+    elif fault == "partition":
+        meta["partition"] = "other"
+    else:
+        cv.loc[0, "run_id"] = "unrelated"
+    cv.to_csv(tmp_path / "tv1_cv_folds.csv", index=False)
+    summary.to_csv(tmp_path / "model_comparison.csv", index=False)
+    (tmp_path / "tv1_run.json").write_text(json.dumps(meta), encoding="utf-8")
+    with pytest.raises(ValueError):
+        read_report(tmp_path)

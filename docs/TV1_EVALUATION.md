@@ -23,3 +23,5 @@ uv run --frozen python -m pytest -q
 MAE Ridge chọn lọc 3.966.554đ giảm 64,03% so với Dummy, tốt hơn Ridge gốc ở cả 5 fold. XGBoost đầy đủ FE cách 11.663đ, thắng ở fold 3–5 và có MAPE 25,96% so với 38,71%. Ridge chọn lọc thắng ở fold 1–2, RMSE và độ lệch chuẩn MAE thấp hơn. Chênh lệch MAE nhỏ so với dao động giữa các fold, chưa đủ cơ sở kết luận hơn hẳn trên dữ liệu mới. Đối chiếu thêm sai số ở phân khúc giá thấp. MAE fit của Ridge chọn lọc 2,08 triệu so với validation 3,97 triệu. Không diễn giải CV sau chọn cấu hình như kết quả test độc lập.
 
 Bảng model_comparison.csv dùng mean và độ lệch chuẩn mẫu qua 5 fold. tv1_cv_folds.csv ghi bias = dự đoán trừ giá thật, thời gian fit phụ thuộc máy. Dùng bảng pilot cũ cho lịch sử checkpoint riêng.
+
+Mở notebooks/04_Modeling.ipynb trong môi trường dự án. Trước khi hiển thị, experiments.tv1_verify.read_report kiểm tra thông tin TRAIN, mã lần chạy, đủ từng cặp mô hình và fold, số mẫu và số family, sau đó tính lại bảng xếp hạng từ 45 dòng kết quả. Nếu MAE trung bình bằng nhau, ưu tiên độ lệch chuẩn MAE thấp hơn, tiếp đến RMSE trung bình thấp hơn. Bước này chỉ đọc ba tệp kết quả TV1.
