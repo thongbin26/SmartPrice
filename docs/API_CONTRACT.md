@@ -259,13 +259,14 @@ Tham số, tất cả tùy chọn và lặp lại được: `brand`, `retailer`,
   "counts": {"offers": 40, "variants": 12, "families": 6, "retailers": 8},
   "price": {"median_vnd": 9900000, "q1_vnd": 6100000, "q3_vnd": 15000000},
   "histogram": {"bin_width_vnd": 4000000, "bins": [{"from_vnd": 0, "to_vnd": 4000000, "offers": 7}]},
-  "by_brand": [{"key": "Samsung", "offers": 40, "variants": 12, "families": 6, "median_vnd": 9900000, "q1_vnd": 6100000, "q3_vnd": 15000000}],
-  "by_retailer": [],
+  "by_brand": [{"key": "Samsung", "label": "Samsung", "offers": 40, "variants": 12, "families": 6, "median_vnd": 9900000, "q1_vnd": 6100000, "q3_vnd": 15000000}],
+  "by_retailer": [{"key": "cellphones", "label": "CellphoneS", "offers": 9, "variants": 8, "families": 5, "median_vnd": 9900000, "q1_vnd": 6100000, "q3_vnd": 15000000}],
   "by_ram_storage": [{"ram_gb": 8, "storage_gb": 256, "offers": 3, "variants": 2, "families": 2, "median_vnd": null, "q1_vnd": null, "q3_vnd": null}],
   "by_release_year": {"missing_offers": 21, "items": [{"release_year": 2025, "offers": 19, "variants": 7, "families": 4, "median_vnd": 9900000, "q1_vnd": 6100000, "q3_vnd": 15000000}]}
 }
 ```
 
+- Mỗi mục trong `by_brand` và `by_retailer` có `key` và `label`. `key` là giá trị gửi lại vào bộ lọc, `label` là chữ hiện cho người dùng, giống `value` và `label` ở `/metadata`. Nhờ vậy trang Thị trường có tên nơi bán ngay cả khi `/metadata` trả 503 vì chưa có model.
 - Tính lại trên server theo từng bộ lọc, vì không suy ra được trung vị chung từ các trung vị đã gộp.
 - Nhóm dưới 5 tin vẫn trả số đếm nhưng trung vị và tứ phân vị là `null`. Tổng sau lọc dưới 5 tin thì `price` và `histogram` cũng là `null`.
 - Bộ lọc không khớp tin nào trả 200 với số đếm bằng 0. Giá trị lọc sai kiểu trả 422.
