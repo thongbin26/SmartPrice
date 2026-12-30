@@ -36,8 +36,7 @@ Hai endpoint `/analytics` chạy độc lập với model: model hỏng thì hai
   "training": {
     "partition": "train",
     "dataset_version": "v1.2",
-    "dataset_sha256": "<hex>",
-    "split_sha256": "<hex>",
+    "train_sha256": "<hex>",
     "folds_sha256": "<hex>",
     "offers": 650,
     "families": 139
@@ -54,6 +53,7 @@ Hai endpoint `/analytics` chạy độc lập với model: model hỏng thì hai
 ```
 
 - `stage` là `candidate` hoặc `final`. Chỉ ghi `final` sau khi hoàn thành tuning và quy trình chốt model trong [ML_PROTOCOL](ML_PROTOCOL.md).
+- `train_sha256` và `folds_sha256` là mã của `train.csv` và `folds.csv` trong gói TRAIN đã khóa.
 - `domain` tính trên TRAIN, không dùng Calibration hay Test. Mỗi cột trong `MODEL_INPUT` có đúng một mục, theo bốn dạng dưới đây.
 - `explanation_groups` chứa mỗi feature nghiệp vụ đúng một lần.
 - `feature_means` cần cho model tuyến tính, để tính giá trị gốc và đóng góp. Model cây để `null`.
@@ -307,11 +307,29 @@ Năm khóa cuối là `null` cho tới khi có tệp kết quả hợp lệ. Fro
 ## TV4 bàn giao
 
 1. `best_model.joblib`: cả pipeline, nhận DataFrame có đủ cột `MODEL_INPUT`. Transformer tự viết phải nằm trong `smartprice/`.
-2. Thông tin để điền `backend/model_release.json`, gồm mã lần chạy, tham số và phiên bản thư viện.
-3. Một đầu vào mẫu và giá dự đoán tương ứng cho `smoke_test`.
-4. Bảng so sánh trước và sau tuning trên đúng 5 fold đã khóa trong `folds.csv`, ví dụ dùng `PredefinedSplit`. Không gọi lại `GroupKFold` để chia: với phiên bản thư viện đã khóa, kết quả chia khác `folds.csv`.
+2. `handoff.json` theo mẫu dưới đây. Có thể thêm khóa khác, ví dụ tham số của model.
+3. Bảng so sánh trước và sau tuning trên đúng 5 fold đã khóa trong `folds.csv`, ví dụ dùng `PredefinedSplit`. Không gọi lại `GroupKFold` để chia: với phiên bản thư viện đã khóa, kết quả chia khác `folds.csv`.
 
-TV1 tạo tệp phát hành, tính mã băm và mở PR.
+```json
+{
+  "estimator": "<tên model>",
+  "run_id": "<mã lần chạy>",
+  "train_sha256": "<chép từ SHA256SUMS.txt>",
+  "folds_sha256": "<chép từ SHA256SUMS.txt>",
+  "artifact_sha256": "<SHA-256 của best_model.joblib>",
+  "libraries": {"python": "3.12", "scikit-learn": "1.9.1", "numpy": "2.5.5", "pandas": "2.3.3"},
+  "smoke_test": {
+    "input": {"brand": "Samsung", "retailer": "cellphones", "ram_gb": 8, "storage_gb": 256, "battery_mah": 5000, "collected_at": "2026-12-24"},
+    "expected_prediction_vnd": 10500000
+  }
+}
+```
+
+- `libraries` thêm `xgboost` nếu model dùng nó.
+- `smoke_test.input` là cấu hình tự đặt, không chép nguyên một tin thật, vì tệp phát hành nằm trên GitHub công khai.
+- `expected_prediction_vnd` là giá model dự đoán trên máy TV4, làm tròn tới đồng.
+
+TV1 chạy `python -m backend.make_release` để tạo tệp phát hành rồi mở PR. Script kiểm mã băm và phiên bản thư viện trước khi nạp model, và chỉ ghi tệp khi qua đủ các bước kiểm tra ở trên.
 
 ## Test cần có
 
