@@ -87,15 +87,18 @@ Mọi lỗi do API trả về dùng chung một dạng:
 | HTTP | `code` | Khi nào |
 |---|---|---|
 | 422 | `validation_error` | Sai kiểu, sai miền vật lý, thiếu trường, có trường lạ, JSON hỏng, `NaN`, `Infinity` |
+| 404 | `not_found` | Sai địa chỉ endpoint |
+| 405 | `method_not_allowed` | Gọi sai phương thức, ví dụ `GET /predict` |
 | 503 | `model_not_ready` | Model chưa qua đủ bước kiểm tra |
 | 503 | `analytics_unavailable` | Thiếu gói TRAIN hoặc tệp kết quả, hoặc sai mã băm |
 | 500 | `invalid_prediction` | Model ra giá ≤ 0, `NaN` hoặc vô hạn |
 | 500 | `inference_error` | Lỗi khác trong lúc dự đoán |
+| 500 | `internal_error` | Lỗi ngoài dự kiến ở phần còn lại của server |
 
 - `fields` chỉ có ở lỗi 422. Lỗi không gắn với một ô cụ thể dùng `field: null`.
 - Lỗi 422 không chép lại giá trị người dùng gửi. Starter hiện trả 500 khi body chứa `NaN` hoặc `Infinity`, vì thông báo lỗi mặc định chép lại giá trị đó và không ghi được thành JSON.
 - Giá không hợp lệ thì báo lỗi, không tự nâng lên 0 hay một mức tối thiểu.
-- Log chỉ ghi `request_id`, endpoint, mã trạng thái và thời gian xử lý. Chi tiết lỗi nội bộ không trả ra ngoài.
+- Log chỉ ghi `request_id`, endpoint, mã trạng thái và thời gian xử lý. Khi có lỗi ngoài dự kiến, log ghi thêm tên loại lỗi, không ghi nội dung lỗi vì có thể chứa giá trị người dùng gửi. Chi tiết lỗi nội bộ không trả ra ngoài.
 
 ## GET /health
 
@@ -236,13 +239,15 @@ Tham số, tất cả tùy chọn và lặp lại được: `brand`, `retailer`,
   "by_brand": [{"key": "Samsung", "offers": 40, "variants": 12, "families": 6, "median_vnd": 9900000, "q1_vnd": 6100000, "q3_vnd": 15000000}],
   "by_retailer": [],
   "by_ram_storage": [{"ram_gb": 8, "storage_gb": 256, "offers": 3, "variants": 2, "families": 2, "median_vnd": null, "q1_vnd": null, "q3_vnd": null}],
-  "by_release_year": {"missing_offers": 21, "items": []}
+  "by_release_year": {"missing_offers": 21, "items": [{"release_year": 2025, "offers": 19, "variants": 7, "families": 4, "median_vnd": 9900000, "q1_vnd": 6100000, "q3_vnd": 15000000}]}
 }
 ```
 
 - Tính lại trên server theo từng bộ lọc, vì không suy ra được trung vị chung từ các trung vị đã gộp.
 - Nhóm dưới 5 tin vẫn trả số đếm nhưng trung vị và tứ phân vị là `null`. Tổng sau lọc dưới 5 tin thì `price` và `histogram` cũng là `null`.
 - Bộ lọc không khớp tin nào trả 200 với số đếm bằng 0. Giá trị lọc sai kiểu trả 422.
+- Tên bộ lọc lạ, ví dụ `?brands=Apple`, cũng trả 422. Nếu bỏ qua thì người gọi nhận số liệu chưa lọc mà không biết.
+- Tin thiếu RAM vẫn nằm trong `by_ram_storage`, ở nhóm có `ram_gb` là `null`. Tin thiếu năm ra mắt chỉ đếm ở `missing_offers`.
 - Luôn trả cả số tin, số cấu hình và số dòng máy, vì các tin của cùng một máy không độc lập.
 - Số tin theo nơi bán phản ánh phần nhóm thu thập được, không phải thị phần. Giá là giá niêm yết lúc thu thập, không phải giá hiện tại.
 
@@ -291,7 +296,7 @@ TV1 tạo tệp phát hành, tính mã băm và mở PR.
 - 503: từng `reason` trong bảng kiểm tra model; sai mã băm thì `joblib.load` không được gọi.
 - 500: model giả trong test trả giá âm, 0, `NaN`, vô hạn, hoặc ném lỗi.
 - 200: từng loại cảnh báo; đóng góp cộng lại đúng giá; `prediction_interval` là `null` khi chưa hiệu chỉnh.
-- `/analytics`: thiếu gói TRAIN, sai mã băm, lọc rỗng, nhóm dưới 5 tin; vẫn chạy khi model hỏng.
+- `/analytics`: thiếu gói TRAIN, sai mã băm, lọc rỗng, tên bộ lọc lạ, nhóm dưới 5 tin, tin thiếu RAM; vẫn chạy khi model hỏng.
 - Frontend: hết thời gian chờ, mất kết nối, phản hồi không phải JSON.
 
 ## Thay đổi so với v0.1
