@@ -166,7 +166,7 @@ class Api:
 
 def text(page):
     """Everything drawn as HTML, without styles and tags."""
-    html = " ".join(block.proto.body for block in page.get("html"))
+    html = " ".join(block.proto.body for block in page.get("html")).replace("<wbr>", "")
     return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", re.sub(r"<style>.*?</style>", "", html, flags=re.S))).strip()
 
 

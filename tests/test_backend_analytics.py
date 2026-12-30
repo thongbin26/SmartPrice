@@ -166,7 +166,7 @@ def test_models_endpoint_returns_the_published_scores():
         body = client.get("/analytics/models").json()
     assert (body["run_id"], body["partition"]) == ("v1.2-cv-84ff2c65eac21fa6", "train")
     assert (body["candidate"], body["baseline"]) == ("ridge_selected", "dummy_median")
-    assert len(body["models"]) == 9
+    assert (body["offers"], body["families"], len(body["models"])) == (650, 139, 9)
     best = body["models"][0]
     assert best["model"] == "ridge_selected"
     assert (best["mae_vnd_mean"], best["mae_vnd_std"], best["rmse_vnd_mean"]) == (3966554, 778287, 5202324)

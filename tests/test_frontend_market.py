@@ -47,7 +47,7 @@ def choose(page, **values):
 
 def html(page):
     """Everything drawn as HTML, without the style sheet."""
-    return " ".join(b.proto.body for b in page.get("html") if "<style>" not in b.proto.body)
+    return " ".join(b.proto.body for b in page.get("html") if "<style>" not in b.proto.body).replace("<wbr>", "")
 
 
 def test_opens_without_a_model_and_leads_with_the_median(market):
@@ -167,9 +167,9 @@ def test_lost_connection_keeps_the_filters_and_shows_no_old_number(market):
     assert widget(market, "q_brand").value == ["A"] and button(market, "Thử lại")
 
 
-def test_menu_links_both_pages_and_nothing_unbuilt(market):
-    assert [link.proto.label for link in market.get("page_link")] == ["Định giá", "Thị trường"]
+def test_menu_links_every_page(market):
+    assert [link.proto.label for link in market.get("page_link")] == ["Định giá", "Thị trường", "Đánh giá mô hình"]
 
 
-def test_pricing_without_a_model_points_to_the_market_page(serve):
-    assert "Trang Thị trường vẫn xem được" in text(serve(offers()))
+def test_pricing_without_a_model_points_to_the_other_pages(serve):
+    assert "Trang Thị trường và Đánh giá mô hình vẫn xem được" in text(serve(offers()))

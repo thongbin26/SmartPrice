@@ -36,7 +36,7 @@ YES_NO = {1: "Có", 0: "Không"}
 FAILURES = COMMON | {
     "not_ready": ("Chưa có mô hình để định giá",
                   "Máy chủ đang chạy nhưng chưa có mô hình nào qua đủ các bước kiểm tra. "
-                  "Trang Thị trường vẫn xem được.", "Kiểm tra lại"),
+                  "Trang Thị trường và Đánh giá mô hình vẫn xem được.", "Kiểm tra lại"),
     "server": ("Chưa định giá được", "Máy chủ gặp lỗi khi tính giá cho máy này.", "Thử lại"),
     "no_price": ("Không đưa ra giá cho máy này",
                  "Mô hình tính ra giá bằng 0 hoặc âm, nên kết quả bị loại. Thử bổ sung thông số còn thiếu.", None),

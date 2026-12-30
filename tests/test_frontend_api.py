@@ -18,6 +18,8 @@ def answer():
     def start(status=200, body="{}", delay=0):
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
+                # Closing with the question unread makes Windows drop the connection now and then.
+                self.rfile.read(int(self.headers.get("Content-Length", 0)))
                 time.sleep(delay)
                 self.send_response(status)
                 self.end_headers()

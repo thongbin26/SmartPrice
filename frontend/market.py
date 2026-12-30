@@ -11,7 +11,8 @@ import streamlit as st
 
 from frontend.api import ApiFailure
 from frontend.common import FAILURES as COMMON
-from frontend.common import api, day, header, say, say_failure
+from frontend.common import day, header, say, say_failure
+from frontend.common import fetch as fetch_path
 from frontend.view import columns, heat, memory, million, ranges, ruler
 
 FILTERS = ["brand", "retailer", "ram_gb", "storage_gb"]
@@ -25,10 +26,7 @@ FAILURES = COMMON | {
 
 def fetch(filters):
     query = urlencode({name: values for name, values in filters.items() if values}, doseq=True)
-    try:
-        return api("/analytics/market" + (f"?{query}" if query else ""))
-    except ApiFailure as failure:
-        raise failure if failure.kind in FAILURES else ApiFailure("server", request_id=failure.request_id) from None
+    return fetch_path("/analytics/market" + (f"?{query}" if query else ""), FAILURES)
 
 
 def load(filters):

@@ -143,14 +143,14 @@ def test_only_the_wrong_fields_turn_red(page):
     assert red == ["retailer", "ram_gb"]
 
 
-def test_both_pages_fit_a_phone(page):
+def test_every_page_fits_a_phone(page):
     page.set_viewport_size({"width": 390, "height": 900})
-    for label, landmark in (("Định giá", ".sp-ruler"), ("Thị trường", ".sp-heat")):
+    for label, landmark in (("Định giá", ".sp-ruler"), ("Thị trường", ".sp-heat"), ("Đánh giá mô hình", ".sp-scores")):
         go(page, label)
         page.locator(landmark).first.wait_for()
         page.wait_for_timeout(500)
         wide = page.evaluate("""() => [...document.querySelectorAll("[data-testid=stMain] *")].filter(e =>
-            e.getBoundingClientRect().right > innerWidth + 1 && !e.closest(".sp-tip")).map(e => e.className).slice(0, 5)""")
+            e.getBoundingClientRect().right > innerWidth + 1 && !e.closest(".sp-tip, .sp-scroll table")).map(e => e.className).slice(0, 5)""")
         assert wide == [], label
 
 
@@ -158,7 +158,48 @@ def test_hover_labels_stay_on_a_phone_screen(page):
     page.set_viewport_size({"width": 390, "height": 900})
     go(page, "Thị trường")
     page.locator(".sp-heat").wait_for()
-    for target in [*page.locator(".sp-hist li").all(), *page.locator(".sp-scale").all()]:
+    check_hover_labels(page, ".sp-hist li", ".sp-scale")
+    go(page, "Đánh giá mô hình")
+    page.locator(".sp-folds").wait_for()
+    check_hover_labels(page, ".sp-folds .sp-scale")
+
+
+def check_hover_labels(page, *targets):
+    for target in [t for css in targets for t in page.locator(css).all()]:
         target.hover()
         box = target.locator(".sp-tip").bounding_box()
         assert box["width"] > 50 and box["x"] >= 0 and box["x"] + box["width"] <= 390
+
+
+def test_changing_page_keeps_the_open_tab(page):
+    go(page, "Đánh giá mô hình")
+    page.get_by_role("radio", name="Giải thích và giới hạn").click()
+    page.get_by_text("Mô hình biết gì, và chưa biết gì").wait_for()
+    go(page, "Định giá")
+    page.locator(".st-key-ram_gb input").wait_for()
+    go(page, "Đánh giá mô hình")
+    page.get_by_text("Mô hình biết gì, và chưa biết gì").wait_for()
+
+
+def test_open_tab_stands_out_and_tabs_share_one_row_on_a_phone(page):
+    page.set_viewport_size({"width": 390, "height": 900})
+    go(page, "Đánh giá mô hình")
+    first, second = (page.get_by_role("radio", name=name) for name in ("So sánh và độ ổn định", "Giải thích và giới hạn"))
+    expect(first).to_have_css("background-color", "rgb(28, 28, 28)")
+    expect(second).to_have_css("background-color", "rgb(241, 242, 243)")
+    assert first.bounding_box()["y"] == second.bounding_box()["y"]
+
+
+def test_fold_chart_draws_every_mark_on_its_own_scale(page):
+    go(page, "Đánh giá mô hình")
+    page.locator(".sp-folds").wait_for()
+    marks = page.evaluate("""() => [...document.querySelectorAll(".sp-folds tbody tr")].map(row => {
+        const scale = row.querySelector(".sp-scale").getBoundingClientRect();
+        return [...row.querySelectorAll(".sp-fold, .sp-mean, .sp-train")].map(mark => {
+            const box = mark.getBoundingClientRect(), middle = box.left + box.width / 2 - scale.left;
+            return {off: Math.abs(100 * middle / scale.width - parseFloat(mark.style.left)), size: box.width * box.height,
+                    inside: box.top >= scale.top && box.bottom <= scale.bottom};
+        });
+    })""")
+    assert len(marks) == 8 and all(len(row) == 7 for row in marks)
+    assert all(m["off"] < 0.3 and m["size"] > 0 and m["inside"] for row in marks for m in row)

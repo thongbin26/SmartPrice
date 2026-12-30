@@ -3,14 +3,19 @@ from html import escape
 
 LEAST_SCALE = 70  # Triệu đồng.
 SHOWN_GROUPS = 8
+FAMILIES = {"ridge": "Ridge", "xgboost": "XGBoost", "random_forest": "Random Forest", "other": "Mô hình khác"}
 PALE, DEEP = (227, 234, 245), (31, 74, 135)  # Ends of the one-hue scale for medians.
 
 
-def million(vnd, sign=False, digits=2):
-    text = f"{abs(vnd) / 1e6:.{digits}f}".replace(".", ",")
+def decimal(value, digits=2, sign=False):
+    text = f"{abs(value):.{digits}f}".replace(".", ",")
     if not text.strip("0,"):
         return text
-    return ("−" if vnd < 0 else "+" if sign else "") + text
+    return ("−" if value < 0 else "+" if sign else "") + text
+
+
+def million(vnd, sign=False, digits=2):
+    return decimal(vnd / 1e6, digits, sign)
 
 
 def scale_max(vnd):
@@ -161,3 +166,69 @@ def heat(groups, top_vnd):
         rows.append(f'<tr>{"".join(row)}</tr>')
     heads = "".join(f'<th scope="col">{memory(size)}</th>' for size in sizes)
     return (f'<table class="sp-heat"><thead><tr><td>RAM</td>{heads}</tr></thead><tbody>{"".join(rows)}</tbody></table>')
+
+
+def family(model):
+    return next((name for name in FAMILIES if model["model"].startswith(name)), "other")
+
+
+def folds(models, bold):
+    """One row per model: a dot per fold, a bar at their mean, a hollow dot for the error on data it learnt from."""
+    top = -int(-max(v for m in models for v in (*m["fold_mae_vnd"], m["train_mae_vnd_mean"])) // 1e6)
+
+    def at(vnd):
+        return f"left:{100 * vnd / 1e6 / top:.3f}%"
+
+    rows = []
+    for m in models:
+        scores = m["fold_mae_vnd"]
+        low, high = min(scores), max(scores)
+        tip = " ".join(f"Fold {k}: {million(v)}." for k, v in enumerate(scores, 1))
+        rows.append(
+            f'<tr class="sp-{family(m)}"><th scope="row">{name_of(m, bold)}</th><td class="sp-scale">'
+            f'<span class="sp-spread" style="{at(low)};width:{100 * (high - low) / 1e6 / top:.3f}%"></span>'
+            f'<span class="sp-train" style="{at(m["train_mae_vnd_mean"])}"></span>'
+            + "".join(f'<span class="sp-fold" style="{at(v)}"></span>' for v in scores)
+            + f'<span class="sp-mean" style="{at(m["mae_vnd_mean"])}"></span><span class="sp-tip">{tip}</span></td>'
+            f'<td><b>{million(m["mae_vnd_mean"])}</b></td><td>{million(m["mae_vnd_std"])}</td>'
+            f'<td class="sp-count">{million(m["train_mae_vnd_mean"])}</td></tr>')
+    ticks = "".join(f'<span style="left:{100 * v / top:.3f}%">{v}</span>' for v in range(top + 1))
+    return (f'<table class="sp-ranges sp-folds" style="--step:{100 / top:.3f}%"><thead><tr><th scope="col">Cấu hình</th><td></td>'
+            '<th scope="col">MAE</th><th scope="col">Dao động</th><th scope="col">MAE khi học</th></tr></thead>'
+            f'<tbody>{"".join(rows)}</tbody><tfoot aria-hidden="true"><tr><td></td><td class="sp-ticks">{ticks}</td>'
+            "<td></td><td></td><td></td></tr></tfoot></table>")
+
+
+def name_of(model, bold):
+    """Long names may break after an underscore."""
+    name = escape(model["model"]).replace("_", "_<wbr>")
+    return f"<b>{name}</b>" if model["model"] in bold else name
+
+
+def duel(a, b, rows):
+    """Two models side by side. Each row: label, two texts, and which one is better (0, 1 or None)."""
+    heads = "".join(f'<th scope="col" class="sp-{family(m)}"><strong>{name_of(m, [])}</strong>{role}</th>'
+                    for m, role in ((a, "ứng viên đưa vào tinh chỉnh"), (b, "đối thủ sát nhất khác loại")))
+    body = "".join(
+        f'<tr><th scope="row">{label}</th>'
+        + "".join(f'<td{" class=\"sp-win\"" if better == side else ""}>{value}</td>' for side, value in enumerate(values))
+        + "</tr>" for label, *values, better in rows)
+    return (f'<table class="sp-duel"><thead><tr><th scope="col">Kiểm tra chéo trên máy chưa thấy</th>{heads}</tr></thead>'
+            f"<tbody>{body}</tbody></table>")
+
+
+def score_table(models, baseline, bold):
+    heads = "".join(f'<th scope="col">{h}</th>' for h in
+                    ("Cấu hình", "MAE", "Dao động giữa fold", "RMSE", "R²", "MAPE", "Giảm so với mốc"))
+    rows = []
+    for m in models:
+        gain = "mốc so sánh" if m["model"] == baseline else f"{decimal(m['mae_gain_pct'], 1)}%"
+        cells = [*(million(m[k]) for k in ("mae_vnd_mean", "mae_vnd_std", "rmse_vnd_mean")), decimal(m["r2_mean"]),
+                 f"{decimal(m['mape_pct_mean'], 1)}%", gain]
+        rows.append(f'<tr><th scope="row">{name_of(m, bold)}</th>{"".join(f"<td>{c}</td>" for c in cells)}</tr>')
+    return (f'<div class="sp-scroll" tabindex="0" role="region" aria-label="Bảng đủ các cấu hình"><table class="sp-scores"><thead>'
+            f'<tr>{heads}</tr></thead><tbody>{"".join(rows)}</tbody></table></div>')
+
+
+def block(title, line):
+    return f"<section><h3>{title}</h3><p>{line}</p></section>"

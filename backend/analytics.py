@@ -107,5 +107,5 @@ def models_summary(meta, folds, summary):
                       | {"fold_mae_vnd": [round(v) for v in scores]})
     # The last five stay null until a validated result file for each is merged.
     return {"run_id": meta["run_id"], "partition": meta["partition"], "candidate": meta["candidate"],
-            "baseline": BASELINE, "models": models, "tuning": None, "error_analysis": None,
+            "offers": meta["rows"], "families": meta["groups"], "baseline": BASELINE, "models": models, "tuning": None, "error_analysis": None,
             "global_importance": None, "interval_evaluation": None, "test": None}

@@ -17,6 +17,7 @@ PAGES = {
     st.Page("screens/pricing.py", title="Định giá, SmartPrice", default=True): pricing.FIELDS,
     st.Page("screens/market.py", title="Thị trường, SmartPrice", url_path="thi-truong"):
         [*(f"q_{name}" for name in market.FILTERS), "q_mark"],
+    st.Page("screens/scores.py", title="Đánh giá mô hình, SmartPrice", url_path="danh-gia"): ["v_tab"],
 }
 here = st.navigation(list(PAGES), position="hidden")
 # Streamlit forgets a page's widgets as soon as another page opens, so their values are copied to `saved`

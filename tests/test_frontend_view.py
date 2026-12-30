@@ -3,7 +3,8 @@ import re
 
 import pytest
 
-from frontend.view import columns, contributions, heat, million, ranges, ruler, scale_max, shade, warning_lines
+from frontend.view import (columns, contributions, decimal, folds, heat, million, ranges, ruler, scale_max, shade,
+                           warning_lines)
 
 LABELS = {k: f"Nhóm {k}" for k in "abcdefghijk"}
 
@@ -150,3 +151,30 @@ def test_every_shade_leaves_its_text_readable():
     for i in range(101):
         back, ink = (light(c) for c in shade(i / 100))
         assert max(back, ink) / min(back, ink) >= 4.5
+
+
+@pytest.mark.parametrize("value, digits, shown", [(0.841, 2, "0,84"), (-0.246, 2, "−0,25"), (38.71, 1, "38,7"), (-0.001, 2, "0,00")])
+def test_decimal(value, digits, shown):
+    assert decimal(value, digits) == shown
+
+
+def model(name, *scores, train=1_000_000):
+    return {"model": name, "fold_mae_vnd": list(scores), "mae_vnd_mean": round(sum(scores) / len(scores)),
+            "mae_vnd_std": 500_000, "train_mae_vnd_mean": train}
+
+
+def test_folds_share_one_scale_that_holds_every_dot():
+    html = folds([model("ridge", 2_000_000, 4_000_000), model("xgboost", 1_000_000, 7_200_000)], ["ridge"])
+    assert re.findall(r'class="sp-fold" style="left:([\d.]+)%"', html) == ["25.000", "50.000", "12.500", "90.000"]
+    assert re.findall(r'class="sp-mean" style="left:([\d.]+)%"', html) == ["37.500", "51.250"]
+    assert re.findall(r'class="sp-train" style="left:([\d.]+)%"', html) == ["12.500", "12.500"]
+
+
+def test_folds_can_be_read_without_the_dots():
+    html = folds([model("ridge", 2_000_000, 4_000_000)], [])
+    assert "Fold 1: 2,00. Fold 2: 4,00." in html
+
+
+def test_folds_colour_by_family():
+    html = folds([model(n, 1_000_000) for n in ("ridge_fe", "xgboost", "random_forest_fe", "new_model")], [])
+    assert re.findall(r'<tr class="([^"]*)"', html) == ["sp-ridge", "sp-xgboost", "sp-random_forest", "sp-other"]

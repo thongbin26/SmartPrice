@@ -7,10 +7,10 @@ from pathlib import Path
 
 import streamlit as st
 
-from frontend.api import TIMEOUT, call
+from frontend.api import TIMEOUT, ApiFailure, call
 
 ICON = b64encode((Path(__file__).parent / "static/icon.svg").read_bytes()).decode()
-PAGES = {"screens/pricing.py": "Định giá", "screens/market.py": "Thị trường"}
+PAGES = {"screens/pricing.py": "Định giá", "screens/market.py": "Thị trường", "screens/scores.py": "Đánh giá mô hình"}
 # kind: headline, what to know or do, button.
 FAILURES = {
     "offline": ("Không gọi được máy chủ", "Kiểm tra máy chủ rồi thử lại.", "Thử lại"),
@@ -22,6 +22,14 @@ FAILURES = {
 
 def api(path, payload=None):
     return call(os.environ.get("SMARTPRICE_API_URL", "http://127.0.0.1:8000").rstrip("/"), path, payload)
+
+
+def fetch(path, texts):
+    """api(), with any failure the page has no text for turned into "server"."""
+    try:
+        return api(path)
+    except ApiFailure as failure:
+        raise failure if failure.kind in texts else ApiFailure("server", request_id=failure.request_id) from None
 
 
 def day(iso):
