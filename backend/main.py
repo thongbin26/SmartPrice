@@ -9,6 +9,8 @@ from fastapi.responses import JSONResponse
 
 from .analytics import MarketFilters, load_market, load_scores, market_summary
 from .errors import ApiError, install, log
+from .metadata import describe
+from .predict import predict as estimate
 from .release import ModelState, load_model
 from .schemas import PredictRequest
 
@@ -40,10 +42,19 @@ def create_app(*, release_path=BACKEND / "model_release.json", model_dir=BACKEND
             "model_version": state.release.model_version if ready else None,
             "stage": state.release.stage if ready else None, "reason": state.reason})
 
+    @app.get("/metadata")
+    def metadata(request: Request):
+        state = request.app.state.model
+        if state.release is None:
+            raise ApiError("model_not_ready")
+        return describe(state)
+
     @app.post("/predict")
-    def predict(payload: PredictRequest):
-        # TV1 TODO: prediction, warnings and explanation, once TV4 delivers the model.
-        raise ApiError("model_not_ready")
+    def predict(request: Request, payload: PredictRequest):
+        state = request.app.state.model
+        if state.reason is not None:
+            raise ApiError("model_not_ready")
+        return estimate(state, payload, request.state.request_id)
 
     @app.get("/analytics/market")
     def market(request: Request, filters: Annotated[MarketFilters, Query()]):

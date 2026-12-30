@@ -1,26 +1,16 @@
-"""Model release checks. The models here are fitted on the synthetic demo fixture, for tests only."""
+"""Model release checks. The models here are fitted on generated offers, for tests only."""
 import hashlib
 import json
-import platform
-from importlib.metadata import version
 from pathlib import Path
 
-import joblib
-import numpy as np
-import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
 from backend.main import create_app
 from backend.release import load_model, model_frame
 from backend.schemas import PredictRequest
-from experiments.tv1_evaluation import candidates
-from smartprice.config import MODEL_INPUT, TARGET
-from smartprice.validate import load_dataset
-
-FIXTURE = Path(__file__).parent / "fixtures" / "demo_offers.csv"
-SAMPLE = {"brand": "DEMO", "retailer": "SYNTHETIC", "collected_at": "2026-12-03",
-          "ram_gb": 8, "storage_gb": 128, "battery_mah": 5000}
+from smartprice.config import BINARY, MODEL_INPUT
+from tests.conftest import Constant, fit, train_rows
 
 
 class Marker:
@@ -31,51 +21,6 @@ class Marker:
 
     def __reduce__(self):
         return Path.write_text, (self.path, "loaded")
-
-
-class Constant:
-    def __init__(self, value):
-        self.value = value
-
-    def predict(self, frame):
-        return np.array([self.value])
-
-
-@pytest.fixture(scope="module")
-def fitted():
-    df = load_dataset(FIXTURE)
-    return candidates()["ridge_selected"].fit(df[MODEL_INPUT], pd.to_numeric(df[TARGET]))
-
-
-@pytest.fixture
-def publish(tmp_path, fitted):
-    """Write a consistent release, then apply `changes` to the release file."""
-    def write(model=fitted, expected=None, **changes):
-        artifact = tmp_path / "best_model.joblib"
-        joblib.dump(model, artifact)
-        if expected is None:
-            expected = round(float(fitted.predict(pd.DataFrame([SAMPLE], columns=MODEL_INPUT))[0]))
-        release = {
-            "model_version": "test", "stage": "candidate", "estimator": "ridge_selected",
-            "artifact": {"file": artifact.name, "sha256": hashlib.sha256(artifact.read_bytes()).hexdigest()},
-            "run_id": "test-run",
-            "training": {"partition": "train", "dataset_sha256": "0" * 64, "split_sha256": "0" * 64,
-                         "folds_sha256": "0" * 64, "offers": 20, "families": 10},
-            "data_as_of": "2026-12-03", "input_columns": MODEL_INPUT,
-            "libraries": {"python": ".".join(platform.python_version_tuple()[:2]),
-                          **{n: version(n) for n in ("scikit-learn", "numpy", "pandas")}},
-            "domain": {}, "explanation_groups": [], "interval": None,
-            "smoke_test": {"input": SAMPLE, "expected_prediction_vnd": expected},
-        }
-        for path, value in changes.items():
-            *parents, last = path.split("__")
-            target = release
-            for key in parents:
-                target = target[key]
-            target[last] = value
-        (tmp_path / "model_release.json").write_text(json.dumps(release), encoding="utf-8")
-        return tmp_path / "model_release.json", tmp_path
-    return write
 
 
 def test_consistent_release_is_ready(publish):
@@ -104,13 +49,19 @@ def test_unreadable_release_file(tmp_path, text):
     {"smoke_test__expected_prediction_vnd": 0},
     {"smoke_test__input": {"brand": "DEMO"}},
     {"libraries": {"python": "3.12"}},
+    {"domain": {}},
+    {"domain__ram_gb": {"type": "binary", "train_values": [0]}},
+    {"domain__ram_gb": {"type": "number", "train_min": 16, "train_max": 3}},
+    {"domain__brand__options": [{"value": "DEMO BRAND"}]},
+    {"data_as_of": "2026-12-04"},
+    {"explanation_groups": [{"key": "all", "label": "Tất cả", "fields": ["brand"]}]},
+    {"interval": {"method": "split_conformal"}},
 ])
 def test_release_that_breaks_the_agreed_structure(publish, changes):
     assert load_model(*publish(**changes)).reason == "release_invalid"
 
 
 @pytest.mark.parametrize("changes, reason", [
-    ({"input_columns": MODEL_INPUT[::-1]}, "schema_mismatch"),
     ({"libraries__numpy": "1.0.0"}, "library_mismatch"),
     ({"libraries__no-such-library": "1.0"}, "library_mismatch"),
     ({"libraries__python": "3.1"}, "library_mismatch"),
@@ -120,6 +71,11 @@ def test_mismatch_keeps_the_release_but_not_the_model(publish, changes, reason):
     state = load_model(*publish(**changes))
     assert (state.reason, state.pipeline) == (reason, None)
     assert state.release is not None
+
+
+def test_release_for_other_columns_is_not_kept(publish):
+    state = load_model(*publish(input_columns=MODEL_INPUT[::-1]))
+    assert (state.reason, state.release, state.pipeline) == ("schema_mismatch", None, None)
 
 
 def test_wrong_checksum_stops_before_deserialising(publish, tmp_path):
@@ -168,10 +124,11 @@ def test_health_says_why_the_model_is_not_ready(publish):
 
 
 @pytest.mark.parametrize("name", ["ridge_selected", "xgboost_selected", "random_forest"])
-def test_request_predicts_the_same_as_the_raw_training_row(name):
-    df = load_dataset(FIXTURE)
-    model = candidates()[name].fit(df[MODEL_INPUT], pd.to_numeric(df[TARGET]))
-    row = df[MODEL_INPUT].iloc[[0]]
-    payload = PredictRequest.model_validate(row.iloc[0].dropna().to_dict() | {
-        c: int(row.iloc[0][c]) for c in ("has_5g", "has_ois", "is_foldable") if pd.notna(row.iloc[0][c])})
-    assert model.predict(model_frame(payload)) == pytest.approx(model.predict(row))
+def test_request_predicts_the_same_as_the_raw_training_rows(name):
+    rows = train_rows()[0].head(20)
+    model = fit(name)
+    payloads = [PredictRequest.model_validate(
+        {k: int(v) if k in BINARY else v for k, v in row.dropna().items()}) for _, row in rows.iterrows()]
+    served = [model.predict(model_frame(p))[0] for p in payloads]
+    assert served == pytest.approx(model.predict(rows))
+    assert len(set(served)) > 10

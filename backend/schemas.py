@@ -5,6 +5,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic_core import PydanticCustomError
 from smartprice.config import FEATURES
 
+MIN_BUSINESS_FEATURES = 5
+
 class PredictRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, allow_inf_nan=False)
     brand: str = Field(min_length=1)
@@ -32,6 +34,6 @@ class PredictRequest(BaseModel):
     def validate_business_features(self):
         if self.release_year is not None and self.release_year > self.collected_at.year:
             raise PydanticCustomError("release_year_after_collected_at", "release_year cannot be after collected_at")
-        if sum(getattr(self, k) not in (None, "") for k in FEATURES) < 5:
+        if sum(getattr(self, k) not in (None, "") for k in FEATURES) < MIN_BUSINESS_FEATURES:
             raise PydanticCustomError("too_few_features", "At least 5 observed business features are required")
         return self

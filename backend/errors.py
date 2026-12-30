@@ -19,6 +19,8 @@ ERRORS = {
     "analytics_unavailable": (503, "Chưa đọc được dữ liệu phân tích."),
     "not_found": (404, "Không có địa chỉ này."),
     "method_not_allowed": (405, "Địa chỉ này không nhận phương thức vừa gọi."),
+    "invalid_prediction": (500, "Mô hình cho ra giá không hợp lệ với cấu hình này."),
+    "inference_error": (500, "Không tính được giá cho cấu hình này."),
     "internal_error": (500, "Máy chủ gặp lỗi khi xử lý yêu cầu."),
 }
 HTTP_CODES = {404: "not_found", 405: "method_not_allowed"}
