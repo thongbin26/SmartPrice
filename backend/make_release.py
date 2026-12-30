@@ -29,8 +29,8 @@ RETAILERS = {"cellphones": "CellphoneS", "clickbuy": "Clickbuy", "dienmaycholon"
              "nguyen-kim": "Nguyễn Kim", "the-gioi-di-dong": "Thế Giới Di Động", "viettel-store": "Viettel Store",
              "xtmobile": "XTmobile"}
 GROUPS = [
-    ("brand", "Thương hiệu", ["brand"]), ("chipset", "Chipset", ["chipset"]), ("ram", "RAM", ["ram_gb"]),
-    ("storage", "Bộ nhớ", ["storage_gb"]),
+    ("brand", "Hãng", ["brand"]), ("chipset", "Chipset", ["chipset"]), ("ram", "RAM", ["ram_gb"]),
+    ("storage", "Bộ nhớ trong", ["storage_gb"]),
     ("screen", "Màn hình", ["screen_size", "screen_type", "resolution_width", "resolution_height"]),
     ("refresh_rate", "Tần số quét", ["refresh_rate"]), ("camera", "Camera", ["rear_camera_mp", "front_camera_mp"]),
     ("ois", "Chống rung OIS", ["has_ois"]), ("battery", "Pin", ["battery_mah"]),
