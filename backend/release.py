@@ -39,8 +39,7 @@ class Artifact(Strict):
 class Training(Strict):
     partition: Literal["train"]
     dataset_version: str = Field(min_length=1)
-    dataset_sha256: str = Field(pattern=SHA256)
-    split_sha256: str = Field(pattern=SHA256)
+    train_sha256: str = Field(pattern=SHA256)
     folds_sha256: str = Field(pattern=SHA256)
     offers: int = Field(gt=0)
     families: int = Field(gt=0)

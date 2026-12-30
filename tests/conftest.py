@@ -3,6 +3,7 @@ import hashlib
 import json
 import platform
 from importlib.metadata import version
+from pathlib import Path
 
 import joblib
 import numpy as np
@@ -26,6 +27,16 @@ GROUPS = {"brand": ["brand"], "chipset": ["chipset"], "ram": ["ram_gb"], "storag
           "screen": ["screen_size", "screen_type", "resolution_width", "resolution_height", "refresh_rate"],
           "camera": ["rear_camera_mp", "front_camera_mp", "has_ois"], "battery": ["battery_mah", "charging_watt"],
           "other": ["has_5g", "is_foldable", "os", "release_year"], "retailer": ["retailer"]}
+
+
+class Marker:
+    """Unpickling this writes a file: proof of whether the artifact was deserialised."""
+
+    def __init__(self, path):
+        self.path = path
+
+    def __reduce__(self):
+        return Path.write_text, (self.path, "loaded")
 
 
 class Constant:
@@ -108,8 +119,8 @@ def publish(tmp_path, fitted):
             "model_version": "test", "stage": "candidate", "estimator": "ridge_selected",
             "artifact": {"file": artifact.name, "sha256": hashlib.sha256(artifact.read_bytes()).hexdigest()},
             "run_id": "test-run",
-            "training": {"partition": "train", "dataset_version": "demo", "dataset_sha256": "0" * 64,
-                         "split_sha256": "0" * 64, "folds_sha256": "0" * 64, "offers": 20, "families": 10},
+            "training": {"partition": "train", "dataset_version": "demo", "train_sha256": "0" * 64,
+                         "folds_sha256": "0" * 64, "offers": 20, "families": 10},
             "data_as_of": "2026-12-03", "input_columns": MODEL_INPUT,
             "libraries": {"python": ".".join(platform.python_version_tuple()[:2]),
                           **{n: version(n) for n in ("scikit-learn", "numpy", "pandas")}},

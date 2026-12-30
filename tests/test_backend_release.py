@@ -1,7 +1,6 @@
 """Model release checks. The models here are fitted on generated offers, for tests only."""
 import hashlib
 import json
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,17 +9,7 @@ from backend.main import create_app
 from backend.release import load_model, model_frame
 from backend.schemas import PredictRequest
 from smartprice.config import BINARY, MODEL_INPUT
-from tests.conftest import Constant, fit, train_rows
-
-
-class Marker:
-    """Unpickling this writes a file: proof of whether the artifact was deserialised."""
-
-    def __init__(self, path):
-        self.path = path
-
-    def __reduce__(self):
-        return Path.write_text, (self.path, "loaded")
+from tests.conftest import Constant, Marker, fit, train_rows
 
 
 def test_consistent_release_is_ready(publish):
