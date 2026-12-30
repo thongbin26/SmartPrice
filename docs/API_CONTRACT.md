@@ -1,6 +1,6 @@
 # 06. Hợp đồng Backend – Frontend
 
-**Phiên bản:** v0.2, đề xuất, chờ cả nhóm thống nhất qua PR.
+**Phiên bản:** v0.2, TV1 (trưởng nhóm) đã chốt hướng làm, chờ merge PR.
 **Hiện trạng:** mã trong `backend/` vẫn là starter: `/health` luôn trả 503, `/predict` trả 422 hoặc 503. Các phần dưới đây mô tả API sẽ làm, chưa phải API đang chạy.
 
 Mọi số trong các ví dụ JSON là số minh họa, không phải kết quả thực nghiệm.
@@ -35,6 +35,7 @@ Hai endpoint `/analytics` chạy độc lập với model: model hỏng thì hai
   "run_id": "<mã lần chạy>",
   "training": {
     "partition": "train",
+    "dataset_version": "v1.2",
     "dataset_sha256": "<hex>",
     "split_sha256": "<hex>",
     "folds_sha256": "<hex>",
@@ -44,16 +45,34 @@ Hai endpoint `/analytics` chạy độc lập với model: model hỏng thì hai
   "data_as_of": "2026-12-24",
   "input_columns": ["<MODEL_INPUT đúng thứ tự>"],
   "libraries": {"python": "3.12", "scikit-learn": "1.9.1", "numpy": "2.5.5", "pandas": "2.3.3"},
-  "domain": "<xem GET /metadata, khóa fields>",
+  "domain": "<xem ngay dưới>",
   "explanation_groups": "<xem GET /metadata>",
+  "feature_means": "<trung bình TRAIN của từng cột sau biến đổi, hoặc null>",
   "interval": null,
   "smoke_test": {"input": "<một cấu hình hợp lệ>", "expected_prediction_vnd": 10500000}
 }
 ```
 
 - `stage` là `candidate` hoặc `final`. Chỉ ghi `final` sau khi hoàn thành tuning và quy trình chốt model trong [ML_PROTOCOL](ML_PROTOCOL.md).
-- `domain` tính trên TRAIN, không dùng Calibration hay Test.
+- `domain` tính trên TRAIN, không dùng Calibration hay Test. Mỗi cột trong `MODEL_INPUT` có đúng một mục, theo bốn dạng dưới đây.
+- `explanation_groups` chứa mỗi feature nghiệp vụ đúng một lần.
+- `feature_means` cần cho model tuyến tính, để tính giá trị gốc và đóng góp. Model cây để `null`.
+- `data_as_of` phải bằng `train_max` của `collected_at`.
+- `interval` là `null` cho tới khi có hiệu chỉnh; hiện tại giá trị khác làm tệp không hợp lệ.
 - `libraries` ghi mọi thư viện mà pipeline cần; thêm `xgboost` nếu model dùng nó.
+
+Ví dụ bốn dạng mục trong `domain`:
+
+```json
+{
+  "brand": {"type": "category", "options": [{"value": "Samsung", "label": "Samsung"}], "rare_values": ["<hãng có dưới 3 tin>"]},
+  "ram_gb": {"type": "number", "train_min": 3, "train_max": 16},
+  "has_ois": {"type": "binary", "train_values": [1]},
+  "collected_at": {"type": "date", "train_min": "2026-12-04", "train_max": "2026-12-24"}
+}
+```
+
+`domain` chỉ ghi điều rút ra từ TRAIN. Trường nào bắt buộc và giới hạn vật lý nằm trong `backend/schemas.py`, không chép sang tệp phát hành.
 
 Backend kiểm theo thứ tự sau. Bước nào hỏng thì dừng, server vẫn chạy và `/health` trả lý do tương ứng.
 
@@ -118,7 +137,7 @@ Không tuyên bố sẵn sàng chỉ vì tệp model tồn tại.
 
 ## GET /metadata
 
-Frontend dựng form từ đây, không tự ghi cứng danh mục. Trả 200 khi tệp phát hành hợp lệ, kể cả lúc chưa nạp được model (`ready` là `false`). Không có tệp phát hành hợp lệ thì trả 503 `model_not_ready`.
+Frontend dựng form từ đây, không tự ghi cứng danh mục. Trả 200 khi tệp phát hành hợp lệ, kể cả lúc chưa nạp được model (`ready` là `false`). Không có tệp phát hành hợp lệ, hoặc tệp đó lệch cột với server (`schema_mismatch`), thì trả 503 `model_not_ready`.
 
 ```json
 {
@@ -126,8 +145,9 @@ Frontend dựng form từ đây, không tự ghi cứng danh mục. Trả 200 kh
   "data": {"dataset_version": "v1.2", "partition": "train", "date_from": "2026-12-04", "date_to": "2026-12-24"},
   "fields": {
     "retailer": {"type": "category", "required": true, "options": [{"value": "cellphones", "label": "CellphoneS"}]},
-    "ram_gb": {"type": "number", "required": false, "unit": "GB", "train_min": 3, "train_max": 16, "max_allowed": 64},
-    "has_ois": {"type": "binary", "required": false, "train_values": [1]}
+    "ram_gb": {"type": "number", "required": false, "unit": "GB", "train_min": 3, "train_max": 16, "min_allowed": null, "max_allowed": 64},
+    "has_ois": {"type": "binary", "required": false, "train_values": [1]},
+    "collected_at": {"type": "date", "required": true, "train_min": "2026-12-04", "train_max": "2026-12-24"}
   },
   "min_business_features": 5,
   "explanation_groups": [{"key": "camera", "label": "Camera", "fields": ["rear_camera_mp", "front_camera_mp"]}]
@@ -135,6 +155,8 @@ Frontend dựng form từ đây, không tự ghi cứng danh mục. Trả 200 kh
 ```
 
 - `options` chỉ liệt kê giá trị có từ 3 tin trở lên trong TRAIN, đúng ngưỡng `MIN_CATEGORY_COUNT` của preprocessing. Giá trị ít hơn bị gộp chung khi huấn luyện, nên model không học riêng từng giá trị đó.
+- `min_allowed` và `max_allowed` là giới hạn vật lý, lấy từ `backend/schemas.py`. `min_allowed` là `null` nghĩa là chỉ cần lớn hơn 0. `max_allowed` của `release_year` là `null` vì phụ thuộc năm của `collected_at`.
+- Giá trị hiếm (`rare_values`) không trả ra ở đây; Backend chỉ dùng để cảnh báo.
 - `value` là giá trị gửi lại cho `/predict`, `label` là chữ hiện cho người dùng. Cần tách hai thứ vì dữ liệu ghi nơi bán bằng slug: gửi `the-gioi-di-dong` thì model nhận ra, gửi `Thế Giới Di Động` thì không.
 - Chipset cho phép nhập tự do: TRAIN có 207 cách ghi sau chuẩn hóa, chỉ 77 cách có từ 3 tin.
 
@@ -168,7 +190,7 @@ Có hai mức chặn. Vượt giới hạn vật lý thì trả 422. Nằm trong
 | `charging_watt` | 5 đến 120 | lớn hơn 0, tối đa 500 |
 | `release_year` | 2023 đến 2026 | từ 1990 đến năm của `collected_at` |
 
-Miền TRAIN lấy từ TRAIN v1.2. Khi chạy, Backend đọc miền này từ tệp phát hành, không ghi cứng trong mã. Giới hạn vật lý là đề xuất để nhóm góp ý.
+Miền TRAIN lấy từ TRAIN v1.2. Khi chạy, Backend đọc miền này từ tệp phát hành, không ghi cứng trong mã. Giới hạn vật lý nằm trong `backend/schemas.py`.
 
 ### Phản hồi 200
 
@@ -218,8 +240,9 @@ Mức phủ do quy trình hiệu chỉnh quyết định, không tự đặt. Kh
 **`explanation`** tính từ đúng model và đúng đầu vào của lần gọi đó.
 
 - Đóng góp của cột one-hot, cột báo thiếu và đặc trưng phái sinh được cộng về nhóm của trường gốc. Ví dụ `pixel_count` và `ppi` thuộc nhóm màn hình.
-- Trả đủ mọi nhóm; ví dụ trên chỉ ghi ba nhóm cho gọn. `base_value` cộng tất cả đóng góp phải bằng `prediction_vnd`, chênh không quá 20 đồng do làm tròn. Không thỏa thì trả `null` kèm cảnh báo `explanation_unavailable`.
-- Nếu model cuối dùng `storage_ram_ratio`, RAM và bộ nhớ gộp thành một nhóm vì đặc trưng này thuộc cả hai.
+- `method` là `linear_shap` cho model tuyến tính, `tree_shap` cho XGBoost và random forest. Loại khác thì có giá nhưng không có giải thích.
+- Trả đủ mọi nhóm; ví dụ trên chỉ ghi ba nhóm cho gọn. `base_value` cộng tất cả đóng góp phải bằng `prediction_vnd`, chênh không quá 100 đồng do làm tròn. Mức này đủ cho sai số `float32` bên trong XGBoost, đo được tối đa 35 đồng trên 650 cấu hình TRAIN. Không thỏa thì trả `null` kèm cảnh báo `explanation_unavailable`.
+- Nếu model cuối dùng `storage_ram_ratio`, RAM và bộ nhớ phải gộp thành một nhóm trong `explanation_groups`, vì đặc trưng này thuộc cả hai. Để tách riêng thì `explanation` là `null`.
 - `unit` hiện chỉ có `vnd`. Nếu model cuối dự đoán log giá, đóng góp không còn cộng trực tiếp bằng tiền và phải sửa hợp đồng.
 - Đây là cách model tính, không phải quan hệ nhân quả.
 
