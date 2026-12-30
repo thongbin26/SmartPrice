@@ -286,6 +286,8 @@ Backend đọc gói TRAIN từ thư mục trong biến môi trường `SMARTPRIC
   "run_id": "<mã lần chạy>",
   "partition": "train",
   "candidate": "ridge_selected",
+  "offers": 650,
+  "families": 139,
   "baseline": "dummy_median",
   "models": [
     {"model": "ridge_selected", "mae_vnd_mean": 4000000, "mae_vnd_std": 800000, "rmse_vnd_mean": 5200000, "r2_mean": 0.8, "mape_pct_mean": 38.0, "train_mae_vnd_mean": 2100000, "mae_gain_pct": 60.0, "fold_mae_vnd": [4000000, 5000000, 4000000, 3000000, 4000000]}
@@ -297,6 +299,8 @@ Backend đọc gói TRAIN từ thư mục trong biến môi trường `SMARTPRIC
   "test": null
 }
 ```
+
+`offers` và `families` là số tin và số dòng máy đã dùng để kiểm tra chéo, lấy từ `tv1_run.json`.
 
 Năm khóa cuối là `null` cho tới khi có tệp kết quả hợp lệ. Frontend hiện "chưa có kết quả", không hiện số thay thế. Cấu trúc bên trong từng khóa sẽ chốt cùng người bàn giao, trong PR đưa kết quả đó vào repo.
 
