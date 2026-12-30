@@ -20,14 +20,10 @@ from experiments.tv1_evaluation import frozen_train
 from smartprice.config import BINARY, CATEGORICAL, GROUP, MODEL_INPUT, NUMERIC
 from smartprice.preprocessing import MIN_CATEGORY_COUNT, clean_category
 
-from .analytics import DATASET_VERSION
+from .analytics import DATASET_VERSION, RETAILERS
 from .release import SHA256, SmokeTest, libraries_match, load_model
 
 BACKEND = Path(__file__).resolve().parent
-RETAILERS = {"cellphones": "CellphoneS", "clickbuy": "Clickbuy", "dienmaycholon": "Điện Máy Chợ Lớn",
-             "hoangha": "Hoàng Hà Mobile", "mediamart": "MediaMart", "minhtuan": "Minh Tuấn Mobile",
-             "nguyen-kim": "Nguyễn Kim", "the-gioi-di-dong": "Thế Giới Di Động", "viettel-store": "Viettel Store",
-             "xtmobile": "XTmobile"}
 GROUPS = [
     ("brand", "Hãng", ["brand"]), ("chipset", "Chipset", ["chipset"]), ("ram", "RAM", ["ram_gb"]),
     ("storage", "Bộ nhớ trong", ["storage_gb"]),

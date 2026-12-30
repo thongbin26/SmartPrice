@@ -10,10 +10,18 @@
 [data-testid="stHtml"] h3 { font-size: 18px; line-height: 1.35; font-weight: 700; }
 .sp-mute { color: var(--mute); font-size: 16px; }
 
-.sp-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 32px;
-  min-height: 68px; margin: 0 calc(-1 * var(--gutter)); padding: 0 var(--gutter); border-bottom: 1px solid var(--line); }
-.sp-header div { display: flex; align-items: center; gap: 10px; font: 700 30px "Barlow Condensed", "Arial Narrow", sans-serif; }
-.sp-header p { font-size: 15px; color: var(--mute); }
+.st-key-header { min-height: 68px; margin: 0 calc(-1 * var(--gutter)); padding: 0 var(--gutter); gap: 0 32px !important;
+  width: calc(100% + 2 * var(--gutter)) !important; max-width: none; border-bottom: 1px solid var(--line); }
+.sp-logo { display: flex; align-items: center; gap: 10px; margin-right: 16px; white-space: nowrap;
+  font: 700 30px "Barlow Condensed", "Arial Narrow", sans-serif; }
+.st-key-header [data-testid="stPageLink-NavLink"] { height: 68px; padding: 0; border: solid transparent; border-width: 5px 0; border-radius: 0; background: none; }
+.st-key-header [data-testid="stPageLink-NavLink"] p { font-size: 18px; font-weight: 500; color: var(--ink); }
+.st-key-header [data-testid="stPageLink-NavLink"]:hover { border-bottom-color: var(--line); }
+.st-key-header .st-key-nav_here [data-testid="stPageLink-NavLink"] { border-bottom-color: var(--tape); }
+.st-key-header .st-key-nav_here p { font-weight: 700; }
+.st-key-header > * { flex: none; width: auto; }
+.st-key-header > :has(.sp-dates) { margin-left: auto; }
+.sp-dates { font-size: 15px; color: var(--mute); }
 
 /* Answer */
 .sp-say { min-height: 150px; display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; max-width: 70ch; }
@@ -61,7 +69,7 @@
 [data-testid="stBaseButton-primary"] p { font-weight: 700; font-size: 18px; }
 [data-testid="stBaseButton-primary"]:hover, [data-testid="stBaseButton-primary"]:active { background: #F2BE00; border-color: #F2BE00; color: var(--ink); }
 [data-testid="stBaseButton-primary"]:disabled { background: #E3E5E7; border-color: #E3E5E7; color: var(--mute); }
-button:focus-visible { outline: 3px solid #1F4A87; outline-offset: 2px; }
+button:focus-visible, a:focus-visible { outline: 3px solid #1F4A87; outline-offset: 2px; }
 [data-testid="stWidgetLabel"] p { font-size: 15px; color: var(--mute); }
 [data-testid="stNumberInputStepUp"], [data-testid="stNumberInputStepDown"] { display: none; }
 /* Two levels: the form itself sits in a column. */
@@ -88,6 +96,58 @@ button:focus-visible { outline: 3px solid #1F4A87; outline-offset: 2px; }
 .sp-facts th, .sp-facts td { padding: 11px 0; border: 0; border-bottom: 1px solid var(--line); text-align: right; }
 .sp-facts th { text-align: left; font-weight: 500; }
 
+/* Market */
+.sp-wide { max-width: none; padding-top: 26px; }
+.sp-wide p { color: var(--mute); max-width: 100ch; }
+.sp-legend { display: flex; flex-wrap: wrap; gap: 4px 24px; font-size: 16px; color: var(--mute); }
+.sp-key { color: var(--ink); }
+.sp-key::before { content: ""; display: inline-block; width: 16px; height: 16px; margin-right: 8px; vertical-align: -2px; background: #CDD1D5; }
+.sp-key-mark::before { background: var(--down); }
+.sp-hist { height: 300px; padding-top: 40px; }
+.sp-hist ul { position: relative; height: 100%; margin: 0; padding: 0; list-style: none; }
+.sp-hist li { position: absolute; bottom: 0; height: 100%; margin: 0; padding: 0; }
+.sp-hist li:hover { background: linear-gradient(var(--bare), var(--bare)); }
+.sp-col { position: absolute; left: 1px; right: 1px; bottom: 0; background: #CDD1D5; }
+.sp-col b { position: absolute; bottom: calc(100% + 4px); left: 50%; transform: translateX(-50%); font-size: 16px; font-weight: 600; line-height: 20px; }
+.sp-mark { position: absolute; left: 0; right: 0; bottom: 0; background: var(--down); }
+.sp-hist + .sp-ruler { margin-top: 0; height: 92px; }
+.sp-full { background: linear-gradient(var(--tape), var(--tape)) 0 0 / 100% 72px no-repeat; }
+.sp-full i { top: 0; }
+
+/* Read aloud always, shown on hover. */
+.sp-tip { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+:hover > .sp-tip { width: auto; height: auto; clip-path: none; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); z-index: 5;
+  padding: 6px 10px; border-radius: 3px; background: var(--ink); color: #FFFFFF; font-size: 15px; line-height: 20px; pointer-events: none; }
+li:hover > .sp-tip-left { left: 0; transform: none; }
+li:hover > .sp-tip-right { left: auto; right: 0; transform: none; }
+
+[data-testid="stHtml"] table { border-collapse: collapse; margin: 0; }
+.sp-ranges { width: 100%; font-size: 16px; }
+.sp-ranges th, .sp-ranges td { border: 0; padding: 0; height: 36px; text-align: right; white-space: nowrap; font-weight: 400; }
+.sp-ranges th:first-child { text-align: left; padding-right: 16px; font-weight: 500; }
+.sp-ranges thead th, .sp-ranges thead th:first-child { font-size: 14px; font-weight: 400; color: var(--mute); }
+.sp-ranges th:nth-child(n+3), .sp-ranges td:nth-child(n+3) { padding-left: 24px; font-variant-numeric: tabular-nums; }
+.sp-ranges b { font-weight: 700; }
+.sp-ranges .sp-count { color: var(--mute); }
+.sp-ranges .sp-scale { position: relative; width: 60%;
+  background: repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px var(--step)); border-right: 1px solid var(--line); }
+.sp-half, .sp-dot { position: absolute; top: 50%; }
+.sp-half { height: 10px; margin-top: -5px; border-radius: 5px; background: #C0D0E8; }
+.sp-dot { width: 12px; height: 12px; margin: -8px 0 0 -8px; border: 2px solid #FFFFFF; border-radius: 50%; box-sizing: content-box; background: var(--down); }
+.sp-ranges .sp-ticks { position: relative; }
+.sp-ticks span { position: absolute; top: 6px; transform: translateX(-50%); font-size: 14px; color: var(--mute); }
+.sp-heat { width: 100%; table-layout: fixed; }
+[data-testid="stHtml"] .sp-heat { border-collapse: separate; border-spacing: 2px; }
+.sp-heat th, .sp-heat td { border: 0; padding: 0; text-align: center; font-weight: 500; font-size: 15px; }
+.sp-heat thead th, .sp-heat thead td { height: 30px; font-size: 14px; font-weight: 400; color: var(--mute); }
+.sp-heat th[scope="row"], .sp-heat thead td { text-align: left; }
+.sp-heat tbody td { position: relative; height: 60px; font-size: 14px; line-height: 18px; border-radius: 2px; }
+.sp-heat b { display: block; font-size: 18px; line-height: 22px; font-weight: 600; }
+.sp-heat .sp-few { color: var(--mute); box-shadow: inset 0 0 0 1px var(--line); }
+.st-key-groups { gap: 48px !important; margin-top: 24px; }
+.st-key-groups [data-testid="stHtml"] > * + * { margin-top: 12px; }
+.sp-source { border-top: 1px solid var(--line); padding-top: 18px; color: var(--mute); font-size: 16px; }
+
 @media (max-width: 700px) {
   :root { --gutter: 20px; }
   .sp-one { display: none; }
@@ -95,6 +155,24 @@ button:focus-visible { outline: 3px solid #1F4A87; outline-offset: 2px; }
   .sp-price span { font-size: 32px; }
   .sp-say h1 { font-size: 42px; }
   .sp-ruler i { font-size: 20px; }
+  .st-key-header { gap: 0 24px !important; }
+  .st-key-header > :has(.sp-logo) { flex: 1 1 100%; }
+  .st-key-header [data-testid="stPageLink-NavLink"] { height: 48px; }
+  .sp-logo { padding-top: 12px; }
+  .st-key-header > :has(.sp-dates) { flex: 1 1 100%; margin: 0 0 8px; }
+  .st-key-filters [data-testid="stHorizontalBlock"] { flex-wrap: wrap; }
+  .st-key-filters [data-testid="stColumn"] { flex: 1 1 calc(50% - 1rem); min-width: calc(50% - 1rem); }
+  .sp-ruler.sp-full i { font-size: 17px; }
+  .sp-hist { height: 220px; }
+  :hover > .sp-tip { width: 160px; white-space: normal; box-sizing: border-box; }
+  .sp-col b { font-size: 11px; }
+  .sp-ranges th:nth-child(n+3), .sp-ranges td:nth-child(n+3) { padding-left: 10px; }
+  .sp-ranges th:first-child { padding-right: 10px; white-space: normal; line-height: 18px; }
+  .sp-ranges tbody th { padding-block: 6px; }
+  .sp-ranges .sp-scale { width: 40%; }
+  .sp-ranges { font-size: 15px; }
+  .sp-heat b { font-size: 16px; }
+  .sp-heat tbody td, .sp-heat th { font-size: 13px; }
   .st-key-actions > :has(h2) { flex: 1 1 100%; }
   .st-key-actions > :last-child { flex: 1; }
   .sp-why li, .sp-ends { grid-template-columns: 112px 1fr; }

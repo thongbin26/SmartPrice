@@ -2,11 +2,12 @@
 import requests
 
 TIMEOUT = 10
-KINDS = {"validation_error": "invalid", "model_not_ready": "not_ready", "invalid_prediction": "no_price"}
+KINDS = {"validation_error": "invalid", "model_not_ready": "not_ready", "analytics_unavailable": "no_data",
+         "invalid_prediction": "no_price"}
 
 
 class ApiFailure(Exception):
-    """kind: offline, timeout, bad_response, invalid, not_ready, no_price or server."""
+    """kind: offline, timeout, bad_response, invalid, not_ready, no_data, no_price or server."""
 
     def __init__(self, kind, fields=(), request_id=None):
         super().__init__(kind)

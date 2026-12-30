@@ -1,40 +1,16 @@
 """The pricing page against the real API, serving a model fitted on generated offers."""
 import re
-import socket
-import threading
-import time
 
 import pytest
-import uvicorn
 from streamlit.testing.v1 import AppTest
 
-from backend.main import create_app
 from backend.release import ModelState, model_frame
 from backend.schemas import PredictRequest
 from smartprice.checkpoint import ROOT
 from smartprice.config import FEATURES
-from tests.conftest import SmokeOnly
+from tests.conftest import Api, SmokeOnly, button, text, widget
 
 MAIN = {"brand": "OTHER BRAND", "retailer": "SYNTHETIC-1", "storage_gb": 256, "ram_gb": 8, "battery_mah": 6000}
-
-
-class Api:
-    """The FastAPI app on a real port; stop() makes it disappear like a crashed server."""
-
-    def __init__(self, release_path, model_dir):
-        with socket.socket() as free:
-            free.bind(("127.0.0.1", 0))
-            self.port = free.getsockname()[1]
-        app = create_app(release_path=release_path, model_dir=model_dir)
-        self.server = uvicorn.Server(uvicorn.Config(app, port=self.port, log_level="error"))
-        self.thread = threading.Thread(target=self.server.run, daemon=True)
-        self.thread.start()
-        while not self.server.started:
-            time.sleep(0.05)
-
-    def stop(self):
-        self.server.should_exit = True
-        self.thread.join()
 
 
 @pytest.fixture
@@ -52,20 +28,6 @@ def open_page(publish, monkeypatch):
     yield start
     for api in running:
         api.stop()
-
-
-def text(page):
-    """Everything drawn as HTML, without styles and tags."""
-    html = " ".join(block.proto.body for block in page.get("html"))
-    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", re.sub(r"<style>.*?</style>", "", html, flags=re.S))).strip()
-
-
-def widget(page, name):
-    return next(w for kind in (page.selectbox, page.number_input) for w in kind if w.key == name)
-
-
-def button(page, label):
-    return next(b for b in page.button if b.label == label)
 
 
 def fill(page, **values):
@@ -207,3 +169,10 @@ def test_clear_empties_the_form_and_the_result(open_page):
     button(page, "Xoá hết").click().run()
     assert widget(page, "brand").value is None and widget(page, "ram_gb").value is None
     assert "Máy này giá bao nhiêu?" in text(page)
+
+
+def test_a_rerun_never_overwrites_a_field_the_user_may_be_typing_in(open_page):
+    """set_value makes the browser replace what is in the box with the server's older value."""
+    page = fill(open_page(), ram_gb=8)
+    page = fill(page, storage_gb=256)
+    assert [w.key for w in page.number_input if w.proto.set_value] == []

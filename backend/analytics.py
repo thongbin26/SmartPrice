@@ -12,6 +12,10 @@ DATASET_VERSION = "v1.2"  # frozen_train() accepts no other version.
 BASELINE = "dummy_median"
 MIN_OFFERS_FOR_PRICE = 5
 BIN_WIDTH = 4_000_000
+RETAILERS = {"cellphones": "CellphoneS", "clickbuy": "Clickbuy", "dienmaycholon": "Điện Máy Chợ Lớn",
+             "hoangha": "Hoàng Hà Mobile", "mediamart": "MediaMart", "minhtuan": "Minh Tuấn Mobile",
+             "nguyen-kim": "Nguyễn Kim", "the-gioi-di-dong": "Thế Giới Di Động", "viettel-store": "Viettel Store",
+             "xtmobile": "XTmobile"}
 
 
 class MarketFilters(BaseModel):
@@ -68,7 +72,8 @@ def grouped(df, columns):
 
 def by_name(df, column):
     groups = sorted(grouped(df, [column]), key=lambda g: (-g["offers"], g[column]))
-    return [{"key": group.pop(column), **group} for group in groups]
+    return [{"key": (key := group.pop(column)), "label": RETAILERS.get(key, key) if column == "retailer" else key, **group}
+            for group in groups]
 
 
 def market_summary(offers, filters):

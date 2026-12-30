@@ -2,21 +2,18 @@
 
 st.session_state holds the form widgets under their field names, plus
   meta     the last /metadata reply
-  pending  the payload to send in this run
+  pending  the payload waiting for an answer
   outcome  the last answer: {"payload", "result"} or {"payload", "failure"}
 """
-import os
-from base64 import b64encode
-from datetime import date
 from html import escape
-from pathlib import Path
 
 import streamlit as st
 
-from frontend.api import TIMEOUT, ApiFailure, call
-from frontend.view import contributions, facts, million, ruler, warning_lines
+from frontend.api import ApiFailure
+from frontend.common import FAILURES as COMMON
+from frontend.common import api, day, header, say, say_failure
+from frontend.view import contributions, facts, memory, million, ruler, warning_lines
 
-ICON = b64encode((Path(__file__).parent / "static/icon.svg").read_bytes()).decode()
 LABELS = {
     "brand": "Hãng", "retailer": "Nơi bán", "ram_gb": "RAM", "storage_gb": "Bộ nhớ trong",
     "screen_size": "Kích thước", "screen_type": "Loại tấm nền", "refresh_rate": "Tần số quét",
@@ -36,21 +33,14 @@ SECTIONS = [
 FIELDS = MAIN + [name for _, _, names in SECTIONS for name in names]
 DECIMALS = {"screen_size", "rear_camera_mp", "front_camera_mp", "charging_watt"}
 YES_NO = {1: "Có", 0: "Không"}
-FAILURES = {
+FAILURES = COMMON | {
     "not_ready": ("Chưa có mô hình để định giá",
-                  "Máy chủ đang chạy nhưng chưa có mô hình nào qua đủ các bước kiểm tra.", "Kiểm tra lại"),
-    "offline": ("Không gọi được máy chủ", "Kiểm tra máy chủ rồi thử lại.", "Thử lại"),
-    "timeout": ("Không gọi được máy chủ", f"Máy chủ không trả lời sau {TIMEOUT} giây.", "Thử lại"),
-    "bad_response": ("Không gọi được máy chủ", "Địa chỉ máy chủ có trả lời, nhưng không phải API của SmartPrice.",
-                     "Thử lại"),
+                  "Máy chủ đang chạy nhưng chưa có mô hình nào qua đủ các bước kiểm tra. "
+                  "Trang Thị trường vẫn xem được.", "Kiểm tra lại"),
     "server": ("Chưa định giá được", "Máy chủ gặp lỗi khi tính giá cho máy này.", "Thử lại"),
     "no_price": ("Không đưa ra giá cho máy này",
                  "Mô hình tính ra giá bằng 0 hoặc âm, nên kết quả bị loại. Thử bổ sung thông số còn thiếu.", None),
 }
-
-
-def api(path, payload=None):
-    return call(os.environ.get("SMARTPRICE_API_URL", "http://127.0.0.1:8000").rstrip("/"), path, payload)
 
 
 def payload_from_form(meta):
@@ -73,16 +63,8 @@ def check_again():
     st.session_state.meta_stale, st.session_state.outcome = True, None
 
 
-def day(iso):
-    return f"{date.fromisoformat(iso):%d/%m/%Y}"
-
-
 def plain(value):
     return f"{value:g}".replace(".", ",")
-
-
-def storage(gb):
-    return f"{plain(gb / 1024)}TB" if gb >= 1024 else f"{plain(gb)}GB"
 
 
 def summary(payload, meta):
@@ -90,18 +72,8 @@ def summary(payload, meta):
     brands = {o["value"]: o["label"] for o in meta["fields"]["brand"]["options"]}
     parts = [brands.get(payload["brand"], payload["brand"]),
              f"{plain(payload['ram_gb'])}GB RAM" if "ram_gb" in payload else None,
-             storage(payload["storage_gb"]), payload.get("chipset")]
+             memory(payload["storage_gb"]), payload.get("chipset")]
     return ", ".join(part for part in parts if part)
-
-
-def header(meta):
-    dates = f"<p>Dữ liệu chụp từ {day(meta['data']['date_from'])} đến {day(meta['data']['date_to'])}</p>" if meta else ""
-    st.html(f'<header class="sp-header"><div><img src="data:image/svg+xml;base64,{ICON}" alt="" width="34" height="30"><span>SmartPrice</span></div>{dates}</header>')
-
-
-def say(headline, *lines, css=""):
-    body = "".join(f"<p>{line}</p>" for line in lines)
-    st.html(f'<div class="sp-say {css}" role="status"><h1>{headline}</h1>{body}</div>')
 
 
 def needed(meta):
@@ -118,9 +90,7 @@ def show_failure(failure):
                  for f in failure.fields]
         say("Chưa định giá được", *lines, "Các ô khác vẫn giữ nguyên.")
     else:
-        headline, line, action = FAILURES[failure.kind]
-        extra = [f"Mã yêu cầu để tra log: {escape(failure.request_id)}"] if failure.kind == "server" else []
-        say(headline, line, *extra)
+        action = say_failure(failure, FAILURES)
         if action:
             retry = ask if action == "Thử lại" and st.session_state.get("meta") else check_again
             st.button(action, type="primary", on_click=retry, key="retry")
@@ -224,8 +194,8 @@ def load_meta():
 def show():
     state = st.session_state
     meta, blocked = load_meta()
-    header(meta)
-    pending = state.pop("pending", None)
+    header("Định giá", meta and (meta["data"]["date_from"], meta["data"]["date_to"]))
+    pending = state.get("pending")  # Kept until answered: Streamlit may stop this run halfway and start another.
     outcome = state.get("outcome")
     current = payload_from_form(meta) if meta else None
     if outcome and "failure" in outcome and outcome["payload"] != current:
@@ -253,7 +223,9 @@ def show():
             show_reasons(outcome, meta)
     if pending:
         try:
-            state.outcome = {"payload": pending, "result": api("/predict", pending)}
+            answer = {"result": api("/predict", pending)}
         except ApiFailure as found:
-            state.outcome = {"payload": pending, "failure": found}
+            answer = {"failure": found}
+        state.outcome = {"payload": pending} | answer
+        state.pending = None
         st.rerun()

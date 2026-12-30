@@ -64,7 +64,7 @@ def test_reply_that_is_not_ours(answer, status, body):
 
 
 @pytest.mark.parametrize("status, code, kind", [
-    (503, "model_not_ready", "not_ready"), (500, "invalid_prediction", "no_price"),
+    (503, "analytics_unavailable", "no_data"), (503, "model_not_ready", "not_ready"), (500, "invalid_prediction", "no_price"),
     (500, "inference_error", "server"), (500, "internal_error", "server")])
 def test_error_codes(answer, status, code, kind):
     found = failure(answer(status, json.dumps({"error": {"code": code, "message": "m", "request_id": "ab12"}})), "/predict", {})

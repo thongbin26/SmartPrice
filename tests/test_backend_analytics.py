@@ -57,14 +57,21 @@ def test_histogram_keeps_empty_bins():
 
 def test_group_under_five_offers_keeps_counts_but_hides_price():
     a, b = summary()["by_brand"]
-    assert a == {"key": "A", "offers": 5, "variants": 4, "families": 2,
+    assert a == {"key": "A", "label": "A", "offers": 5, "variants": 4, "families": 2,
                  "median_vnd": 6 * M, "q1_vnd": 4 * M, "q3_vnd": 8 * M}
-    assert b == {"key": "B", "offers": 4, "variants": 3, "families": 1,
+    assert b == {"key": "B", "label": "B", "offers": 4, "variants": 3, "families": 1,
                  "median_vnd": None, "q1_vnd": None, "q3_vnd": None}
 
 
 def test_retailers_are_ordered_by_number_of_offers():
     assert [(g["key"], g["offers"]) for g in summary()["by_retailer"]] == [("shop-1", 6), ("shop-2", 2), ("shop-3", 1)]
+
+
+def test_retailers_carry_the_name_people_know():
+    df = offers()
+    df.loc[df.retailer.eq("shop-1"), "retailer"] = "minhtuan"
+    assert [(g["key"], g["label"]) for g in market_summary(df, MarketFilters())["by_retailer"]] == [
+        ("minhtuan", "Minh Tuấn Mobile"), ("shop-2", "shop-2"), ("shop-3", "shop-3")]
 
 
 def test_offers_without_ram_stay_in_the_configuration_table():
