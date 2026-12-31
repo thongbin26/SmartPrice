@@ -17,6 +17,11 @@ Thumbs.db
 /data/processed/*
 !/data/processed/.gitkeep
 !/data/processed/dataset_manifest.json
+# Frozen partitions hold real prices. Only the checksum manifest may be committed.
+/data/splits/*
+!/data/splits/.gitkeep
+!/data/splits/split_manifest.json
+/SmartPrice_v*.zip
 *.joblib
 *.pkl
 /backend/model/*
