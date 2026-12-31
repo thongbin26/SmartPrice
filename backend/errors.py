@@ -26,6 +26,7 @@ ERRORS = {
 HTTP_CODES = {404: "not_found", 405: "method_not_allowed"}
 
 FIELD_MESSAGES = {
+    "numeric_boolean": "Hãy nhập số, không dùng true/false.",
     "missing": "Bắt buộc nhập.",
     "extra_forbidden": "Trường này không được hỗ trợ.",
     "greater_than": "Phải lớn hơn {gt:g}.",

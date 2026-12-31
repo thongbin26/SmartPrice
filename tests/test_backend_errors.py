@@ -106,3 +106,14 @@ def test_unexpected_crash_is_reported_without_internal_details(caplog):
     assert response.json()["error"]["code"] == "internal_error"
     assert "PrivateDetail" not in response.text + caplog.text
     assert "RuntimeError" in caplog.text
+
+
+@pytest.mark.parametrize("field,value,code", [
+    ("storage_gb", True, "numeric_boolean"), ("has_5g", False, "numeric_boolean"),
+    ("collected_at", 0, "date_format"), ("collected_at", "2026-12-03T00:00:00", "date_format"),
+])
+def test_reject_silent_coercion_before_inference(client, field, value, code):
+    response = client.post("/predict", json=VALID | {field: value})
+    assert response.status_code == 422
+    issue = response.json()["error"]["fields"][0]
+    assert (issue["field"], issue["code"]) == (field, code)

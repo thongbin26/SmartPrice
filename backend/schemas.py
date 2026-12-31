@@ -1,9 +1,10 @@
-"""Starter Pydantic request contract. Coordinate changes with TV1 and TV4."""
+"""SmartPrice v0.2 prediction request."""
+import re
 from datetime import date
 from typing import Literal
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic_core import PydanticCustomError
-from smartprice.config import FEATURES
+from smartprice.config import BINARY, FEATURES, NUMERIC
 
 MIN_BUSINESS_FEATURES = 5
 
@@ -29,6 +30,20 @@ class PredictRequest(BaseModel):
     is_foldable: Literal[0, 1] | None = None
     os: str | None = None
     release_year: int | None = Field(None, ge=1990)
+
+    @field_validator(*NUMERIC, *BINARY, mode="before")
+    @classmethod
+    def reject_booleans(cls, value):
+        if isinstance(value, bool):
+            raise PydanticCustomError("numeric_boolean", "Expected a number, not a boolean")
+        return value
+
+    @field_validator("collected_at", mode="before")
+    @classmethod
+    def require_calendar_date(cls, value):
+        if type(value) is date or (isinstance(value, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value)):
+            return value
+        raise PydanticCustomError("date_format", "Expected YYYY-MM-DD")
 
     @model_validator(mode="after")
     def validate_business_features(self):
