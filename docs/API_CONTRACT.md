@@ -1,7 +1,6 @@
 # 06. Hợp đồng Backend – Frontend
 
-**Phiên bản:** v0.2, TV1 (trưởng nhóm) đã chốt hướng làm, chờ merge PR.
-**Hiện trạng:** mã trong `backend/` vẫn là starter: `/health` luôn trả 503, `/predict` trả 422 hoặc 503. Các phần dưới đây mô tả API sẽ làm, chưa phải API đang chạy.
+**Phiên bản** v0.2. Kiểm tra `/health` để xác định mô hình đã sẵn sàng. Thiếu bản phát hành hợp lệ thì `/predict` với đầu vào hợp lệ trả 503. Hai endpoint phân tích có thể hoạt động độc lập khi có đủ dữ liệu.
 
 Mọi số trong các ví dụ JSON là số minh họa, không phải kết quả thực nghiệm.
 
@@ -115,7 +114,7 @@ Mọi lỗi do API trả về dùng chung một dạng:
 | 500 | `internal_error` | Lỗi ngoài dự kiến ở phần còn lại của server |
 
 - `fields` chỉ có ở lỗi 422. Lỗi không gắn với một ô cụ thể dùng `field: null`.
-- Lỗi 422 không chép lại giá trị người dùng gửi. Starter hiện trả 500 khi body chứa `NaN` hoặc `Infinity`, vì thông báo lỗi mặc định chép lại giá trị đó và không ghi được thành JSON.
+- Lỗi 422 không chép lại giá trị người dùng gửi. Từ chối `NaN` và `Infinity` với mã 422.
 - Giá không hợp lệ thì báo lỗi, không tự nâng lên 0 hay một mức tối thiểu.
 - Log chỉ ghi `request_id`, endpoint, mã trạng thái và thời gian xử lý. Khi có lỗi ngoài dự kiến, log ghi thêm tên loại lỗi, không ghi nội dung lỗi vì có thể chứa giá trị người dùng gửi. Chi tiết lỗi nội bộ không trả ra ngoài.
 
@@ -171,7 +170,8 @@ Frontend dựng form từ đây, không tự ghi cứng danh mục. Trả 200 kh
 - Bắt buộc: `brand`, `retailer`, `storage_gb`, `collected_at`. Tổng cộng cần ít nhất 5 feature nghiệp vụ có giá trị, tính cả `brand`, `retailer` và `storage_gb`.
 - `ram_gb` không bắt buộc: 47 trên 104 tin Apple trong TRAIN không có RAM.
 - Trường không biết thì để `null` hoặc bỏ qua. Không gửi 0 hay chuỗi rỗng thay cho giá trị thiếu.
-- `collected_at` là ngày tham chiếu. Frontend gửi `date_to` của `/metadata`, để không gợi ý rằng đây là giá hôm nay.
+- Các trường số và cờ 0/1 không nhận boolean JSON.
+- `collected_at` là ngày tham chiếu dạng `YYYY-MM-DD`, không nhận dấu thời gian. Frontend gửi `date_to` của `/metadata`, để không gợi ý rằng đây là giá hôm nay.
 - `release_year` không được sau năm của `collected_at`.
 
 Có hai mức chặn. Vượt giới hạn vật lý thì trả 422. Nằm trong giới hạn vật lý nhưng ngoài miền TRAIN thì vẫn dự đoán, kèm cảnh báo.
