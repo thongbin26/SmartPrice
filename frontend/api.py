@@ -14,6 +14,25 @@ class ApiFailure(Exception):
         self.kind, self.fields, self.request_id = kind, fields, request_id
 
 
+def valid_reply(path, body):
+    if not isinstance(body, dict):
+        return False
+    endpoint = path.partition("?")[0]
+    if endpoint == "/predict":
+        price = body.get("prediction_vnd")
+        return (type(price) is int and price > 0 and isinstance(body.get("warnings"), list)
+                and body.get("stage") in ("candidate", "final")
+                and "explanation" in body and "prediction_interval" in body)
+    required = {
+        "/metadata": {"model", "fields", "data", "min_business_features", "explanation_groups"},
+        "/analytics/market": {"source", "counts", "price", "histogram", "by_brand", "by_retailer",
+                              "by_ram_storage", "by_release_year"},
+        "/analytics/models": {"models", "candidate", "baseline", "run_id", "offers", "families",
+                              "tuning", "error_analysis", "global_importance", "interval_evaluation", "test"},
+    }
+    return required.get(endpoint, set()) <= body.keys()
+
+
 def call(base_url, path, payload=None, timeout=TIMEOUT):
     """GET without a payload, POST with one. Returns the JSON object or raises ApiFailure."""
     try:
@@ -24,10 +43,22 @@ def call(base_url, path, payload=None, timeout=TIMEOUT):
         raise ApiFailure("offline") from None
     try:
         body = response.json()
-        if response.ok and isinstance(body, dict):
+        if response.ok:
+            if not valid_reply(path, body):
+                raise ApiFailure("bad_response")
             return body
         error = body["error"]
-        kind, fields, request_id = KINDS.get(error["code"], "server"), error.get("fields", ()), error.get("request_id")
+        if not isinstance(error, dict) or not isinstance(error.get("code"), str):
+            raise ApiFailure("bad_response")
+        kind = KINDS.get(error["code"], "server")
+        fields, request_id = error.get("fields", ()), error.get("request_id")
+        if request_id is not None and not isinstance(request_id, str):
+            raise ApiFailure("bad_response")
+        if not isinstance(fields, (list, tuple)) or any(
+            not isinstance(f, dict) or "field" not in f or not isinstance(f["field"], (str, type(None)))
+            or not isinstance(f.get("message"), str) for f in fields
+        ):
+            raise ApiFailure("bad_response")
     except (ValueError, KeyError, TypeError):  # Something else answers at this address.
         raise ApiFailure("bad_response") from None
     raise ApiFailure(kind, fields, request_id)

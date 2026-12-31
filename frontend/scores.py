@@ -27,16 +27,16 @@ def pair(report):
     return a, min(others, key=lambda m: m["mae_vnd_mean"])
 
 
-def is_tie(a, b):
+def small_gap(a, b):
     """The gap in MAE is smaller than what either model moves by from fold to fold."""
     return abs(a["mae_vnd_mean"] - b["mae_vnd_mean"]) < min(a["mae_vnd_std"], b["mae_vnd_std"])
 
 
 def headline(a, b):
     first, second = sorted((a, b), key=lambda m: m["mae_vnd_mean"])
-    if not is_tie(a, b):
+    if not small_gap(a, b):
         return f"{FAMILIES[family(first)]} sai ít hơn {FAMILIES[family(second)]}"
-    text = f"{FAMILIES[family(a)]} và {FAMILIES[family(b)]} sai số ngang nhau"
+    text = f"{FAMILIES[family(a)]} và {FAMILIES[family(b)]} có MAE gần nhau"
     if million(a["mae_vnd_std"]) != million(b["mae_vnd_std"]):
         text += f", {FAMILIES[family(min((a, b), key=lambda m: m['mae_vnd_std']))]} đều tay hơn"
     return text
@@ -58,7 +58,7 @@ def duel_rows(a, b):
     wins = [sum(x < y for x, y in zip(m["fold_mae_vnd"], n["fold_mae_vnd"])) for m, n in ((a, b), (b, a))]
     mae = row("Sai số trung bình (MAE)", "mae_vnd_mean", money)
     return [
-        (*mae[:3], None) if is_tie(a, b) else mae,
+        (*mae[:3], None) if small_gap(a, b) else mae,
         row(f"Dao động giữa {count} fold", "mae_vnd_std", money),
         ("Số fold sai ít hơn bên kia", *(f"{n} trên {count}" for n in wins),
          None if wins[0] == wins[1] else int(wins[1] > wins[0])),
@@ -71,21 +71,22 @@ def duel_rows(a, b):
 
 def show_duel(a, b):
     tie = ""
-    if is_tie(a, b):
+    if small_gap(a, b):
         gap = million(abs(a["mae_vnd_mean"] - b["mae_vnd_mean"]))
-        tie = f"MAE chênh {gap} triệu, nhỏ hơn mức dao động giữa các fold, nên coi như hoà. "
+        tie = f"MAE chênh {gap} triệu, nhỏ hơn mức dao động giữa các fold, chưa đủ để kết luận hai mô hình tương đương. "
     st.html(f'<p class="sp-mute">Ô tô vàng là bên tốt hơn. {tie}Dao động là độ lệch chuẩn của MAE giữa các fold. '
-            "MAE trên dữ liệu đã học chỉ cho biết mức học thuộc, không tính hơn thua.</p>" + duel(a, b, duel_rows(a, b)))
+            "Xếp hạng theo MAE trung bình trên các fold validation.</p>" + duel(a, b, duel_rows(a, b)))
 
 
 def show_folds(models, baseline, a, b):
     calm, wild = sorted((a, b), key=lambda m: m["mae_vnd_std"])
-    title, ratio = "MAE của từng fold", wild["mae_vnd_std"] / calm["mae_vnd_std"]
+    title = "MAE của từng fold"
+    ratio = wild["mae_vnd_std"] / calm["mae_vnd_std"] if calm["mae_vnd_std"] else 0
     if ratio >= 1.1:
         title = f"{escape(wild['model'])} dao động gấp {decimal(ratio, 1)} lần {escape(calm['model'])} giữa các fold"
     near, far = sorted((a, b), key=lambda m: m["mae_vnd_mean"] - m["train_mae_vnd_mean"])
     learnt = (f"{escape(far['model'])} sai {million(far['train_mae_vnd_mean'])} triệu trên máy đã học và "
-              f"{million(far['mae_vnd_mean'])} triệu trên máy chưa thấy. Khoảng cách này càng rộng thì mô hình càng học thuộc. "
+              f"{million(far['mae_vnd_mean'])} triệu trên máy chưa thấy. Chênh lệch lớn có thể do quá khớp hoặc khác biệt giữa các nhóm máy. "
               f"Của {escape(near['model'])} là {million(near['train_mae_vnd_mean'])} và {million(near['mae_vnd_mean'])}.")
     hard = [str(k + 1) for k in range(len(a["fold_mae_vnd"])) if all(m["fold_mae_vnd"][k] > m["mae_vnd_mean"] for m in models)]
     where = f"Fold {' và '.join(hard)} khó với mọi cấu hình. " if hard else ""

@@ -35,14 +35,14 @@ def won(page):
 
 def test_leads_with_what_the_comparison_shows(scores):
     shown = text(scores())
-    assert "Ridge và XGBoost sai số ngang nhau, Ridge đều tay hơn" in shown
+    assert "Ridge và XGBoost có MAE gần nhau, Ridge đều tay hơn" in shown
     assert "9 cấu hình, cùng 650 tin của 139 dòng máy và cùng 5 fold" in shown
 
 
 def test_marks_the_better_side_but_not_a_tie_or_the_training_error(scores):
     page = scores()
     assert won(page) == ["0,78 triệu", "3 trên 5", "5,20 triệu", "0,84", "26,0%"]
-    assert "MAE chênh 0,01 triệu, nhỏ hơn mức dao động giữa các fold, nên coi như hoà" in text(page)
+    assert "MAE chênh 0,01 triệu, nhỏ hơn mức dao động giữa các fold, chưa đủ để kết luận hai mô hình tương đương" in text(page)
 
 
 def test_a_clear_winner_is_called_one(scores):
@@ -58,7 +58,7 @@ def test_rival_comes_from_another_family(scores):
     def edit(body, models):
         body["models"] = [models[k] for k in ("ridge_selected", "ridge", "random_forest", "dummy_median")]
     shown = text(scores(edit))
-    assert "Ridge và Random Forest sai số ngang nhau" in shown and "4 cấu hình" in shown
+    assert "Ridge và Random Forest có MAE gần nhau" in shown and "4 cấu hình" in shown
 
 
 def test_fold_chart_says_what_it_shows(scores):
@@ -128,3 +128,9 @@ def test_lost_connection_shows_no_old_number(scores):
     page.run()
     assert "Không gọi được máy chủ" in text(page) and "3,97" not in text(page)
     assert button(page, "Thử lại")
+
+
+def test_zero_spread_does_not_divide_by_zero(scores):
+    page = scores(lambda body, rows: rows[body["candidate"]].update(mae_vnd_std=0))
+    assert not page.exception
+    assert "MAE của từng fold" in text(page)

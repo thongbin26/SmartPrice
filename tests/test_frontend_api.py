@@ -45,7 +45,8 @@ def failure(*args, **kwargs):
 
 
 def test_returns_the_json_body(answer):
-    assert call(answer(body='{"prediction_vnd": 1}'), "/predict", {"a": 1}) == {"prediction_vnd": 1}
+    reply = dict(prediction_vnd=1, stage="candidate", warnings=[], prediction_interval=None, explanation=None)
+    assert call(answer(body=json.dumps(reply)), "/predict", {"a": 1}) == reply
 
 
 def test_nothing_listening_is_offline():
@@ -78,3 +79,9 @@ def test_invalid_input_keeps_the_fields(answer):
     body = {"error": {"code": "validation_error", "message": "m", "fields": fields, "request_id": "x"}}
     found = failure(answer(422, json.dumps(body)), "/predict", {})
     assert (found.kind, found.fields) == ("invalid", fields)
+
+
+@pytest.mark.parametrize("status,body", [(200, {}), (200, {"prediction_vnd": -1}),
+                                        (422, {"error": None}), (422, {"error": {"code": "validation_error", "fields": [1]}})])
+def test_invalid_envelopes_are_handled(answer, status, body):
+    assert failure(answer(status, json.dumps(body)), "/predict", {}).kind == "bad_response"
