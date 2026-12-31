@@ -1,10 +1,12 @@
-"""Official, train-only grouped cross-validation for the TV4 XGBoost task."""
+"""Evaluate the TV4 XGBoost pipelines on the five frozen TRAIN v1.2 folds."""
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
+import platform
 import time
+from importlib.metadata import version
 from pathlib import Path
 
 import numpy as np
@@ -12,14 +14,15 @@ import pandas as pd
 import sklearn
 import xgboost
 from sklearn.base import clone
+from sklearn.model_selection import PredefinedSplit
 
-from smartprice.checkpoint import experiment_digest, pipelines, training_data
+from experiments import tv1_evaluation, tv2_random_forest
+from smartprice.checkpoint import experiment_digest, pipelines
+from smartprice.config import GROUP, MODEL_INPUT, ROW_ID, TARGET
 from smartprice.metrics import regression_metrics
-from smartprice.split import group_cv
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_DATASET = ROOT / "data/processed/dataset.csv"
-DEFAULT_SPLIT_DIR = ROOT / "data/splits"
+DEFAULT_TRAIN_DIR = ROOT / "data/splits"
 DEFAULT_OUTPUT = ROOT / "results/metrics/xgboost_cv.csv"
 MODELS = ("xgboost", "xgboost_fe")
 SUMMARY_METRICS = (
@@ -41,19 +44,17 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _folds_and_fingerprint(X, y, groups, ids):
-    folds = list(group_cv(groups).split(X, y, groups))
-    membership = pd.DataFrame(
-        {"offer_id": ids, "model_family_id": groups, "fold": 0}
-    )
+def _folds_and_fingerprint(data):
+    folds = list(PredefinedSplit(data["fold"].to_numpy() - 1).split())
+    groups = data[GROUP]
     for fold_number, (train_idx, val_idx) in enumerate(folds, start=1):
         train_groups = set(groups.iloc[train_idx])
         val_groups = set(groups.iloc[val_idx])
         if train_groups & val_groups:
             raise ValueError(f"Model family leakage detected in fold {fold_number}.")
-        membership.loc[val_idx, "fold"] = fold_number
+    membership = data[[ROW_ID, GROUP, "fold"]].sort_values(ROW_ID)
     fold_bytes = membership.to_csv(index=False, lineterminator="\n").encode("utf-8")
-    return folds, membership, _sha256(fold_bytes)
+    return folds, _sha256(fold_bytes)
 
 
 def _overfit_ratio(train_mae: float, validation_mae: float) -> float | None:
@@ -62,43 +63,26 @@ def _overfit_ratio(train_mae: float, validation_mae: float) -> float | None:
     return float(validation_mae / train_mae)
 
 
-def _official_data(dataset_path: Path, split_dir: Path, *, official: bool):
-    required = [dataset_path, split_dir / "splits.csv", split_dir / "split_manifest.json"]
-    missing = [str(path) for path in required if not path.is_file()]
-    if missing:
-        raise FileNotFoundError(
-            "TV4-05 input blocker; required file(s) not found: " + ", ".join(missing)
-        )
-    try:
-        return training_data(dataset_path, split_dir, pilot=not official)
-    except (ValueError, KeyError, json.JSONDecodeError) as exc:
-        mode = "official" if official else "explicit pilot"
-        raise ValueError(f"TV4-05 {mode} input validation failed: {exc}") from exc
-
-
 def run_xgboost_cv(
-    dataset_path: str | Path = DEFAULT_DATASET,
-    split_dir: str | Path = DEFAULT_SPLIT_DIR,
+    train_dir: str | Path = DEFAULT_TRAIN_DIR,
     output_path: str | Path = DEFAULT_OUTPUT,
-    *,
-    official: bool = True,
 ) -> tuple[pd.DataFrame, dict]:
-    """Run both XGBoost variants on train GroupKFold and write one CSV.
+    """Run both XGBoost variants on the frozen TRAIN v1.2 folds and write one CSV."""
+    train_dir, output_path = Path(train_dir), Path(output_path)
+    if output_path.exists() or output_path.is_symlink():
+        raise FileExistsError(f"Refusing to overwrite existing result: {output_path}")
 
-    Pilot mode must be explicitly requested and written to a separate output path.
-    The standard xgboost_cv.csv path is reserved for official results.
-    """
-    dataset_path, split_dir, output_path = map(Path, (dataset_path, split_dir, output_path))
-    if not official and output_path.resolve() == DEFAULT_OUTPUT.resolve():
-        raise ValueError("Pilot output must use a path separate from xgboost_cv.csv.")
-
-    manifest, X, y, groups, ids = _official_data(dataset_path, split_dir, official=official)
-    folds, membership, fold_sha256 = _folds_and_fingerprint(X, y, groups, ids)
+    data, reference = tv1_evaluation.frozen_train(train_dir)
+    hashes = {name: reference[name].iloc[0] for name in ("train_sha256", "folds_sha256")}
+    X, y = data[MODEL_INPUT], pd.to_numeric(data[TARGET])
+    folds, membership_sha256 = _folds_and_fingerprint(data)
     versions = {
         "sklearn": sklearn.__version__,
         "xgboost": xgboost.__version__,
         "numpy": np.__version__,
         "pandas": pd.__version__,
+        "python": platform.python_version(),
+        **{name: version(name) for name in ("scipy", "joblib", "threadpoolctl")},
     }
     available = dict(pipelines())
     missing_models = [name for name in MODELS if name not in available]
@@ -109,24 +93,33 @@ def run_xgboost_cv(
         name: available[name].named_steps["model"].get_params(deep=False)
         for name in MODELS
     }
+    for configuration in params.values():
+        # XGBoost uses NaN for missing values. Encode that parameter as valid JSON.
+        if isinstance(configuration.get("missing"), float) and np.isnan(configuration["missing"]):
+            configuration["missing"] = "NaN"
+
     code_digest = experiment_digest(versions, baseline_only=False)
+    sources = (Path(__file__), Path(tv1_evaluation.__file__), Path(tv2_random_forest.__file__))
     run_material = json.dumps(
         {
             "shared_code": code_digest,
-            "runner_sha256": _sha256(Path(__file__).read_bytes()),
+            "runner_sources": [path.read_text(encoding="utf-8") for path in sources],
             "params": params,
-            "fold_sha256": fold_sha256,
+            "hashes": hashes,
+            "membership_sha256": membership_sha256,
         },
         sort_keys=True,
         default=str,
     ).encode("utf-8")
     experiment_sha256 = _sha256(run_material)
-    run_type = "official" if official else "pilot"
-    run_id = (
-        f"{run_type}-{manifest['dataset_sha256'][:10]}-"
-        f"{manifest['split_sha256'][:10]}-{fold_sha256[:10]}-"
-        f"{experiment_sha256[:12]}"
-    )
+    run_id = f"v1.2-xgboost-cv-{experiment_sha256[:16]}"
+    provenance = {
+        "run_id": run_id,
+        "run_type": "official",
+        "dataset_version": "v1.2",
+        **hashes,
+        "membership_sha256": membership_sha256,
+    }
 
     rows = []
     for model_name in MODELS:
@@ -145,15 +138,12 @@ def run_xgboost_cv(
             )
             rows.append(
                 {
-                    "run_id": run_id,
-                    "run_type": run_type,
+                    **provenance,
                     "model": model_name,
                     "fold": fold_number,
-                    "dataset_sha256": manifest["dataset_sha256"],
-                    "split_sha256": manifest["split_sha256"],
-                    "fold_sha256": fold_sha256,
                     "n_train": len(train_idx),
                     "n_val": len(val_idx),
+                    "families_val": data[GROUP].iloc[val_idx].nunique(),
                     **validation_metrics,
                     "train_mae_vnd": train_metrics["mae_vnd"],
                     "train_rmse_vnd": train_metrics["rmse_vnd"],
@@ -190,11 +180,7 @@ def run_xgboost_cv(
         ) from exc
 
     metadata = {
-        "run_id": run_id,
-        "run_type": run_type,
-        "dataset_sha256": manifest["dataset_sha256"],
-        "split_sha256": manifest["split_sha256"],
-        "fold_sha256": fold_sha256,
+        **provenance,
         "fold_count": len(folds),
         "models": list(MODELS),
         "versions": versions,
@@ -205,16 +191,10 @@ def run_xgboost_cv(
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dataset", type=Path, default=DEFAULT_DATASET)
-    parser.add_argument("--split-dir", type=Path, default=DEFAULT_SPLIT_DIR)
+    parser.add_argument("--train-dir", type=Path, default=DEFAULT_TRAIN_DIR)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUTPUT)
-    parser.add_argument(
-        "--pilot", action="store_true", help="Explicitly run a pilot to a separate output file."
-    )
     args = parser.parse_args()
-    _, metadata = run_xgboost_cv(
-        args.dataset, args.split_dir, args.out, official=not args.pilot
-    )
+    _, metadata = run_xgboost_cv(args.train_dir, args.out)
     print(json.dumps(metadata, indent=2))
 
 
