@@ -2,6 +2,10 @@
 import hashlib
 import json
 import platform
+import re
+import socket
+import threading
+import time
 from importlib.metadata import version
 from pathlib import Path
 
@@ -9,8 +13,10 @@ import joblib
 import numpy as np
 import pandas as pd
 import pytest
+import uvicorn
 from sklearn.pipeline import Pipeline
 
+from backend.main import create_app
 from experiments.tv1_evaluation import candidates
 from smartprice.config import BINARY, CATEGORICAL, MODEL_INPUT, NUMERIC, SEED
 
@@ -137,3 +143,36 @@ def publish(tmp_path, fitted):
         (tmp_path / "model_release.json").write_text(json.dumps(release), encoding="utf-8")
         return tmp_path / "model_release.json", tmp_path
     return write
+
+
+class Api:
+    """The FastAPI app on a real port; stop() makes it disappear like a crashed server."""
+
+    def __init__(self, release_path, model_dir=None, train_dir=None):
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            self.port = free.getsockname()[1]
+        app = create_app(release_path=release_path, model_dir=model_dir or release_path.parent, train_dir=train_dir)
+        self.server = uvicorn.Server(uvicorn.Config(app, port=self.port, log_level="error"))
+        self.thread = threading.Thread(target=self.server.run, daemon=True)
+        self.thread.start()
+        while not self.server.started:
+            time.sleep(0.05)
+
+    def stop(self):
+        self.server.should_exit = True
+        self.thread.join()
+
+
+def text(page):
+    """Everything drawn as HTML, without styles and tags."""
+    html = " ".join(block.proto.body for block in page.get("html")).replace("<wbr>", "")
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", re.sub(r"<style>.*?</style>", "", html, flags=re.S))).strip()
+
+
+def widget(page, name):
+    return next(w for kind in (page.selectbox, page.number_input, page.multiselect) for w in kind if w.key == name)
+
+
+def button(page, label):
+    return next(b for b in page.button if b.label == label)

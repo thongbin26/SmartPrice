@@ -1,0 +1,43 @@
+# Fonts are served from frontend/static, so the demo needs no network.
+[server]
+enableStaticServing = true
+
+[client]
+toolbarMode = "minimal"
+
+[browser]
+gatherUsageStats = false
+
+[theme]
+base = "light"
+primaryColor = "#1F4A87"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#1C1C1C"
+linkColor = "#1F4A87"
+borderColor = "#9BA1A7"
+showWidgetBorder = true
+baseRadius = "3px"
+baseFontSize = 17
+font = "Barlow, 'Segoe UI', sans-serif"
+
+[[theme.fontFaces]]
+family = "Barlow"
+url = "app/static/Barlow-Regular.ttf"
+weight = 400
+[[theme.fontFaces]]
+family = "Barlow"
+url = "app/static/Barlow-Medium.ttf"
+weight = 500
+[[theme.fontFaces]]
+family = "Barlow"
+url = "app/static/Barlow-SemiBold.ttf"
+weight = 600
+[[theme.fontFaces]]
+family = "Barlow"
+url = "app/static/Barlow-Bold.ttf"
+weight = 700
+[[theme.fontFaces]]
+family = "Barlow Condensed"
+url = "app/static/BarlowCondensed-Bold.ttf"
+weight = 700
