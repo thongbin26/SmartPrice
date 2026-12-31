@@ -1,0 +1,37 @@
+{
+  "estimator": "ridge_selected",
+  "run_id": "v1.2-ridge-tuning-0387b976abedae50",
+  "train_sha256": "1f69405efc4ec51f85847e8892ae4381cb73c6953b401bf306f1c5e44bbd6c48",
+  "folds_sha256": "37e6186ef041307c83e0c3d92f8d4d947964347bab792647a6b419ff0e2975f0",
+  "artifact_sha256": "bfa1cb5736600b0f049000b11f094853e8a402afd838daa5214a053ed1bfff0d",
+  "libraries": {
+    "scikit-learn": "1.9.1",
+    "numpy": "2.5.5",
+    "pandas": "2.3.3",
+    "scipy": "1.18.1",
+    "joblib": "1.6.0",
+    "threadpoolctl": "3.8.0",
+    "python": "3.12"
+  },
+  "smoke_test": {
+    "input": {
+      "brand": "Samsung",
+      "retailer": "cellphones",
+      "collected_at": "2026-12-24",
+      "ram_gb": 8.0,
+      "storage_gb": 256.0,
+      "battery_mah": 5000.0
+    },
+    "expected_prediction_vnd": 24846017
+  },
+  "best_params": {
+    "model__alpha": 1
+  },
+  "training_prediction_counts": {
+    "offers": 650,
+    "non_finite": 0,
+    "non_positive_before_rounding": 8,
+    "rejected_after_rounding": 8,
+    "positive_rounded_to_zero": 0
+  }
+}
