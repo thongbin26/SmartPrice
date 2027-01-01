@@ -107,10 +107,7 @@ def show_price(outcome, current, meta):
     else:
         if result["stage"] != "final":
             notes.append("<strong>Mô hình ứng viên, chưa phải bản chốt</strong>")
-        warnings = warning_lines(result["warnings"], LABELS)
-        warnings.extend(escape(w["message"]) for w in result["warnings"]
-                        if w.get("code") in {"minimal_input", "above_train_max"})
-        if warnings:
+        if warnings := warning_lines(result["warnings"], LABELS):
             notes += [f'<span class="sp-warn">{line}</span>' for line in warnings]
             notes.append("Vì vậy giá này chỉ để tham khảo.")
         if result["prediction_interval"] is None:
@@ -128,10 +125,7 @@ def show_reasons(outcome, meta):
     st.html(f"<h2>Vì sao ra {million(result['prediction_vnd'])} triệu</h2>")
     if result["explanation"]:
         base = million(result["explanation"]["base_value"])
-        reference = ("giá tại giá trị trung bình của các đặc trưng đã biến đổi"
-                     if result["explanation"].get("method") == "log_ridge_group_shap"
-                     else "mức tham chiếu của mô hình")
-        st.html(f"<p>Mô hình bắt đầu từ {base} triệu, {reference}, "
+        st.html(f"<p>Mô hình bắt đầu từ {base} triệu, mức trung bình trên các máy nó đã học, "
                 "rồi cộng trừ theo từng nhóm thông số. Đơn vị: triệu đồng.</p>"
                 + contributions(result["explanation"], {g["key"]: g["label"] for g in meta["explanation_groups"]})
                 + '<p class="sp-mute">Các con số cho biết mô hình tính thế nào, không có nghĩa là nâng một thông số '
@@ -139,8 +133,6 @@ def show_reasons(outcome, meta):
     else:
         st.html("<p>Chưa giải thích được mức giá này.</p>")
     outside = [LABELS[w["field"]] for w in result["warnings"] if w["field"] in LABELS]
-    if any(w.get("code") == "above_train_max" for w in result["warnings"]):
-        outside.append("Giá vượt mức cao nhất đã học")
     stage = "Bản chốt" if result["stage"] == "final" else "Ứng viên, chưa chốt"
     st.html(facts([
         ("Mô hình", f"{meta['model']['estimator']}, bản {result['model_version']}"), ("Tình trạng", stage),
