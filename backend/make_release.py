@@ -13,6 +13,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import joblib
+import numpy as np
 import pandas as pd
 from pydantic import BaseModel, Field, ValidationError
 
@@ -134,8 +135,13 @@ def make_release(*, model_path, handoff_path, train_dir, out, model_version, sta
         state = load_model(draft, model_path.parent)
     if state.reason:
         raise ValueError(f"Backend không nhận tệp phát hành: {state.reason}")
+    prices = np.asarray(pipeline.predict(inputs), dtype=float)
+    if prices.shape != (len(train),) or not np.isfinite(prices).all():
+        raise ValueError("Invalid TRAIN prediction shape or non-finite prices")
+    unpriced = int((np.rint(prices) <= 0).sum())
+    if stage == "final" and unpriced:
+        raise ValueError(f"Cannot mark model final: {unpriced} invalid TRAIN prices after rounding")
     out.write_text(text, encoding="utf-8", newline="\n")
-    unpriced = int((pipeline.predict(inputs).round() <= 0).sum())
     return "\n".join([
         f"Đã ghi {out}: {model_version} ({stage}), {handoff.estimator}",
         f"Giải thích giá: {state.explainer.method if state.explainer else 'KHÔNG tính được'}",

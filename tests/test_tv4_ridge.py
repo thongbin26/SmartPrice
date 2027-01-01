@@ -147,3 +147,24 @@ def test_handoff_creates_matching_artifact_metadata_and_tables(tmp_path, fitted,
     with pytest.raises(FileExistsError, match="Refusing to overwrite"):
         tv4_handoff.run(tmp_path, tmp_path, model_version="v1.0")
     assert json.loads(release_path.read_text(encoding="utf-8")) == release
+
+
+def test_price_audit_counts_rounded_rejections_and_keeps_all_errors(fixed_folds):
+    from sklearn.dummy import DummyRegressor
+    from experiments.tv4_price_audit import audit
+
+    X, y, train, _ = fixed_folds
+    result = audit(DummyRegressor(strategy="constant", constant=0.4), X, y, train.fold)
+    assert result["train_invalid"] == result["oof_invalid"] == result["overlap"] == len(y)
+    assert result["oof_invalid_by_fold"] == "2/2/2/2/2"
+    assert result["mae_vnd_mean"] == pytest.approx(y.mean() - 0.4)
+
+
+def test_log_candidate_returns_prices_in_original_units(fixed_folds):
+    from experiments.tv4_price_audit import log_ridge
+
+    X, y, _, _ = fixed_folds
+    m = log_ridge(Pipeline([("model", Ridge())]), 10).fit(X, y)
+    expected = np.exp(Ridge(alpha=10).fit(X, np.log(y)).predict(X))
+    np.testing.assert_allclose(m.predict(X), expected)
+    assert (m.predict(X) > 0).all()
