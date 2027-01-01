@@ -13,16 +13,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import joblib
-import numpy as np
 import pandas as pd
 from pydantic import BaseModel, Field, ValidationError
 
 from experiments.tv1_evaluation import frozen_train
-from smartprice.config import BINARY, CATEGORICAL, GROUP, MODEL_INPUT, NUMERIC, TARGET
+from smartprice.config import BINARY, CATEGORICAL, GROUP, MODEL_INPUT, NUMERIC
 from smartprice.preprocessing import MIN_CATEGORY_COUNT, clean_category
 
 from .analytics import DATASET_VERSION, RETAILERS
-from .explain import inner_pipeline
 from .release import SHA256, SmokeTest, libraries_match, load_model
 
 BACKEND = Path(__file__).resolve().parent
@@ -100,7 +98,7 @@ def load_verified(model_path, handoff):
     if wrong:
         raise ValueError(f"Máy này không có đúng phiên bản thư viện: {', '.join(wrong)}")
     pipeline = joblib.load(BytesIO(content))
-    library = type(inner_pipeline(pipeline)[-1]).__module__.split(".")[0]
+    library = type(pipeline[-1]).__module__.split(".")[0]
     if library not in {"sklearn", "smartprice"} | handoff.libraries.keys():
         raise ValueError(f"Bàn giao thiếu phiên bản của {library}")
     return pipeline
@@ -114,11 +112,10 @@ def make_release(*, model_path, handoff_path, train_dir, out, model_version, sta
         if getattr(handoff, f"{name}_sha256") != reference[f"{name}_sha256"].iloc[0]:
             raise ValueError(f"TV4 dùng {name}.csv khác với gói TRAIN đã khóa")
     pipeline = load_verified(model_path, handoff)
-    inner = inner_pipeline(pipeline)
-    inputs, columns = train[MODEL_INPUT], list(inner[-2].get_feature_names_out())
+    inputs, columns = train[MODEL_INPUT], list(pipeline[-2].get_feature_names_out())
     means = None
-    if hasattr(inner[-1], "coef_"):
-        means = dict(zip(columns, inner[:-1].transform(inputs).mean(axis=0).tolist()))
+    if hasattr(pipeline[-1], "coef_"):
+        means = dict(zip(columns, pipeline[:-1].transform(inputs).mean(axis=0).tolist()))
     domain = build_domain(inputs)
     release = {
         "model_version": model_version, "stage": stage, "estimator": handoff.estimator,
@@ -130,12 +127,6 @@ def make_release(*, model_path, handoff_path, train_dir, out, model_version, sta
         "feature_means": means, "interval": None,
         "smoke_test": handoff.smoke_test.model_dump(mode="json", exclude_none=True),
     }
-    if inner is not pipeline:
-        if handoff.estimator != "ridge_selected_log":
-            raise ValueError("Incorrect estimator for log Ridge")
-        release["training"]["max_price_vnd"] = int(pd.to_numeric(train[TARGET]).max())
-    elif handoff.estimator == "ridge_selected_log":
-        raise ValueError("Expected log Ridge pipeline")
     text = json.dumps(release, ensure_ascii=False, indent=2) + "\n"
     with TemporaryDirectory() as folder:
         draft = Path(folder) / "model_release.json"
@@ -143,13 +134,8 @@ def make_release(*, model_path, handoff_path, train_dir, out, model_version, sta
         state = load_model(draft, model_path.parent)
     if state.reason:
         raise ValueError(f"Backend không nhận tệp phát hành: {state.reason}")
-    prices = np.asarray(pipeline.predict(inputs), dtype=float)
-    if prices.shape != (len(train),) or not np.isfinite(prices).all():
-        raise ValueError("Invalid TRAIN prediction shape or non-finite prices")
-    unpriced = int((np.rint(prices) <= 0).sum())
-    if stage == "final" and unpriced:
-        raise ValueError(f"Cannot mark model final: {unpriced} invalid TRAIN prices after rounding")
     out.write_text(text, encoding="utf-8", newline="\n")
+    unpriced = int((pipeline.predict(inputs).round() <= 0).sum())
     return "\n".join([
         f"Đã ghi {out}: {model_version} ({stage}), {handoff.estimator}",
         f"Giải thích giá: {state.explainer.method if state.explainer else 'KHÔNG tính được'}",

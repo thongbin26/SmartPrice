@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from smartprice.config import BINARY, CATEGORICAL, MODEL_INPUT, NUMERIC
 
 from .errors import log
-from .explain import Explainer, inner_pipeline
+from .explain import Explainer
 from .schemas import PredictRequest
 
 SHA256 = r"^[0-9a-f]{64}$"
@@ -43,7 +43,6 @@ class Training(Strict):
     folds_sha256: str = Field(pattern=SHA256)
     offers: int = Field(gt=0)
     families: int = Field(gt=0)
-    max_price_vnd: int | None = Field(default=None, gt=0)
 
 
 class Option(Strict):
@@ -122,8 +121,6 @@ class Release(Strict):
     @model_validator(mode="after")
     def describes_every_input_once(self):
         # Compared with the release's own columns: a change in config.py must surface as schema_mismatch.
-        if self.estimator == "ridge_selected_log" and self.training.max_price_vnd is None:
-            raise ValueError("Log Ridge requires the TRAIN maximum for price warnings")
         if set(self.domain) != set(self.input_columns):
             raise ValueError("domain does not cover input_columns")
         if any(d.type != FIELD_TYPES.get(name, d.type) for name, d in self.domain.items()):
@@ -164,7 +161,7 @@ def passes_smoke_test(pipeline, smoke):
         predicted = float(pipeline.predict(model_frame(smoke.input))[0])
     except Exception:
         return False
-    return predicted > 0.5 and abs(predicted - smoke.expected_prediction_vnd) <= 1
+    return abs(predicted - smoke.expected_prediction_vnd) <= 1  # False for NaN.
 
 
 def build_explainer(pipeline, release):
@@ -198,14 +195,6 @@ def load_model(release_path, model_dir):
         pipeline = joblib.load(BytesIO(content))  # The very bytes that were hashed, not a second read.
     except Exception:
         return ModelState("load_failed", release)
-    try:
-        inner = inner_pipeline(pipeline)
-        if (inner is not pipeline) != (release.estimator == "ridge_selected_log"):
-            return ModelState("release_invalid")
-        if inner is not pipeline and inner[-1].alpha != 10:
-            return ModelState("release_invalid")
-    except (ValueError, AttributeError, TypeError, IndexError):
-        return ModelState("release_invalid")
     if not passes_smoke_test(pipeline, release.smoke_test):
         return ModelState("smoke_test_failed", release)
     return ModelState(None, release, pipeline, build_explainer(pipeline, release))

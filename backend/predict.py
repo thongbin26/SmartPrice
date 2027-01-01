@@ -3,8 +3,6 @@ import math
 
 from smartprice.preprocessing import clean_category
 
-from smartprice.config import FEATURES
-from .schemas import MIN_BUSINESS_FEATURES
 from .errors import ApiError, log
 from .metadata import UNITS
 from .release import model_frame
@@ -86,12 +84,6 @@ def predict(state, payload, request_id):
     release, frame = state.release, model_frame(payload)
     prediction = price(state.pipeline, frame, request_id)
     warnings = domain_warnings(payload, release)
-    if release.estimator == "ridge_selected_log":
-        if sum(getattr(payload, key) not in (None, "") for key in FEATURES) <= MIN_BUSINESS_FEATURES:
-            warnings.append(warn("minimal_input", None, "Bạn mới nhập số thông số tối thiểu. "
-                                 "Hãy bổ sung thông số để giảm nguy cơ sai lệch lớn."))
-        if release.training.max_price_vnd and prediction > release.training.max_price_vnd:
-            warnings.append(warn("above_train_max", None, "Giá dự đoán vượt mức cao nhất trong dữ liệu huấn luyện."))
     explanation = explain(state.explainer, frame, prediction, request_id)
     if explanation is None:
         warnings.append(warn("explanation_unavailable", None, "Chưa giải thích được mức giá này."))

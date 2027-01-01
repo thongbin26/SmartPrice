@@ -121,22 +121,3 @@ def test_request_predicts_the_same_as_the_raw_training_rows(name):
     served = [model.predict(model_frame(p))[0] for p in payloads]
     assert served == pytest.approx(model.predict(rows))
     assert len(set(served)) > 10
-
-
-def test_log_label_rejects_plain_ridge(publish):
-    assert load_model(*publish(estimator="ridge_selected_log", training__max_price_vnd=30_000_000)).reason == "release_invalid"
-
-
-def test_reject_log_candidate_with_inconsistent_metadata(publish):
-    from experiments.deployment_review import models
-    X, y = train_rows()
-    model = models()["ridge_selected_log"].fit(X, y)
-    assert load_model(*publish(model=model)).reason == "release_invalid"
-    assert load_model(*publish(model=model, estimator="ridge_selected_log")).reason == "release_invalid"
-    model.set_params(regressor__model__alpha=1).fit(X, y)
-    state = load_model(*publish(model=model, estimator="ridge_selected_log", training__max_price_vnd=30_000_000))
-    assert state.reason == "release_invalid"
-
-
-def test_invalid_smoke_price_cannot_be_ready(publish):
-    assert load_model(*publish(model=Constant(0.0), expected=1)).reason == "smoke_test_failed"

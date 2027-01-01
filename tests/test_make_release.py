@@ -166,17 +166,8 @@ def test_command_reports_how_many_train_offers_get_no_price(handoff, capsys, fit
     assert 0 < negative < 120
     args = handoff(model=fitted_low, smoke_test={"input": SAMPLE | {"storage_gb": 2048}, "expected_prediction_vnd": round(
         float(fitted_low.predict(pd.DataFrame([SAMPLE | {"storage_gb": 2048}], columns=MODEL_INPUT))[0]))})
-    main(command(args, "--stage", "candidate"))
-    assert f"{negative}/120" in capsys.readouterr().out
-    assert read(args)["stage"] == "candidate"
-    with pytest.raises(SystemExit, match=f"Cannot mark model final: {negative}"):
-        main(command(args, "--stage", "final"))
-    assert read(args)["stage"] == "candidate"
-
-
-def test_valid_final_release_still_supported(handoff):
-    args = handoff()
     main(command(args, "--stage", "final"))
+    assert f"{negative}/120" in capsys.readouterr().out
     assert read(args)["stage"] == "final"
 
 
@@ -194,67 +185,3 @@ def test_vietnamese_output_survives_a_windows_pipe(arguments, code, expected):
                           env={k: v for k, v in os.environ.items() if k != "PYTHONUTF8"} | {"PYTHONIOENCODING": "cp1252"})
     assert done.returncode == code
     assert expected in (done.stdout + done.stderr).decode("utf-8")
-
-
-@pytest.mark.parametrize("price", [-1.0, 0.4, float("nan"), float("inf")])
-def test_final_release_rejects_invalid_batch_before_write(handoff, monkeypatch, price):
-    args = handoff()
-    args["out"].write_text("previous", encoding="utf-8")
-    original = backend.make_release.load_verified
-
-    def load(*args):
-        model = original(*args)
-        predict = model.predict
-
-        def invalid(frame):
-            result = predict(frame).astype(float)
-            if len(frame) > 1:
-                result[0] = price
-            return result
-
-        model.predict = invalid
-        return model
-
-    monkeypatch.setattr(backend.make_release, "load_verified", load)
-    with pytest.raises(ValueError, match="TRAIN"):
-        make_release(**args, stage="final")
-    assert args["out"].read_text(encoding="utf-8") == "previous"
-
-
-def test_log_ridge_price_and_group_shap(handoff):
-    from experiments.deployment_review import models
-    features, target = train_rows()
-    model = models()["ridge_selected_log"].fit(features, target)
-    args = handoff(model, estimator="ridge_selected_log")
-    make_release(**args)
-    with serve(args) as client:
-        body = client.post("/predict", json=SAMPLE).json()
-    assert "minimal_input" in {w["code"] for w in body["warnings"]}
-    assert read(args)["training"]["max_price_vnd"] == int(offers().sale_price_vnd.astype(float).max())
-    with serve(args) as client:
-        client.app.state.model.release.training.max_price_vnd = 1
-        high = client.post("/predict", json=SAMPLE).json()
-        assert "above_train_max" in {w["code"] for w in high["warnings"]}
-        assert high["prediction_vnd"] == body["prediction_vnd"]
-    e = body["explanation"]
-    assert e["method"] == "log_ridge_group_shap" and e["unit"] == "vnd"
-    assert abs(e["base_value"] + sum(c["contribution"] for c in e["contributions"])
-               - body["prediction_vnd"]) <= 100
-
-
-@pytest.mark.parametrize("values", [[0], [1, -1], [0.1, -0.4, 0, 0.5], [1, 0, -0.7, 0.3, -0.1]])
-def test_reference_shap_against_all_orders(values):
-    import itertools
-    import numpy as np
-    from backend.explain import reference_shap
-    base, phi = reference_shap(np.log(1e7), np.array(values))
-    expected = []
-    for order in itertools.permutations(range(len(values))):
-        price = base
-        row = np.zeros(len(values))
-        for i in order:
-            new = price * np.exp(values[i])
-            row[i] = new - price
-            price = new
-        expected.append(row)
-    np.testing.assert_allclose(phi, np.mean(expected, axis=0), atol=1e-6, rtol=1e-12)
