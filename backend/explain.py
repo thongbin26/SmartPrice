@@ -5,8 +5,40 @@ Linear models: exact values coef * (x - TRAIN mean). Tree models: shap.TreeExpla
 from collections import defaultdict
 
 import numpy as np
+from sklearn.compose import TransformedTargetRegressor
+from sklearn.linear_model import Ridge
 
 from smartprice.config import FEATURES
+
+
+def inner_pipeline(pipeline):
+    if isinstance(pipeline, TransformedTargetRegressor):
+        if (pipeline.func is not np.log or pipeline.inverse_func is not np.exp
+                or not isinstance(pipeline.regressor_[-1], Ridge)):
+            raise ValueError("Unsupported target transform or regressor")
+        return pipeline.regressor_
+    return pipeline
+
+
+def reference_shap(log_base, shifts):
+    """Exact group Shapley values in VND relative to the transformed TRAIN mean.
+
+    For each group i integrate its marginal over independent inclusion of every
+    other group with probability t. The integrand is a polynomial of degree
+    n-1, so ceil(n/2) Gauss-Legendre nodes suffice. No division by small factors.
+    """
+    nodes, weights = np.polynomial.legendre.leggauss((len(shifts) + 1) // 2)
+    increments = np.expm1(shifts)
+    factors = 1 + (nodes[:, None] + 1) / 2 * increments
+    left = np.ones_like(factors)
+    right = np.ones_like(factors)
+    left[:, 1:] = np.cumprod(factors[:, :-1], axis=1)
+    right[:, :-1] = np.cumprod(factors[:, :0:-1], axis=1)[:, ::-1]
+    base = np.exp(log_base)
+    return base, base * increments * ((weights / 2) @ (left * right))
+
+
+
 
 MAX_GAP_VND = 100  # float32 inside XGBoost and rounding every group to whole đồng.
 SOURCES = {name: (name,) for name in FEATURES} | {
@@ -38,6 +70,9 @@ class Explainer:
     """Raises ValueError when this model cannot be explained faithfully."""
 
     def __init__(self, pipeline, release):
+        inner = inner_pipeline(pipeline)
+        log_target = inner is not pipeline
+        pipeline = inner
         self.transform = pipeline[:-1].transform
         model = pipeline[-1]
         columns = list(pipeline[-2].get_feature_names_out())
@@ -51,6 +86,15 @@ class Explainer:
             self.method = "linear_shap"
             base = model.intercept_ + model.coef_ @ means
             self.split = lambda x: (base, model.coef_ * (x - means))
+            if log_target:
+                indices = [self.keys.index(key) for key in self.column_groups]
+                self.column_groups = self.keys
+                self.method = "log_ridge_group_shap"
+
+                def split_log(x):
+                    shifts = np.bincount(indices, weights=model.coef_ * (x - means), minlength=len(self.keys))
+                    return reference_shap(base, shifts)
+                self.split = split_log
         else:
             import shap  # Slow to import, and needed for tree models only.
             tree = shap.TreeExplainer(model)

@@ -229,6 +229,8 @@ Miền TRAIN lấy từ TRAIN v1.2. Khi chạy, Backend đọc miền này từ 
 | `rare_category` | Có trong TRAIN nhưng dưới 3 tin, bị gộp chung khi huấn luyện |
 | `unseen_category` | Chưa từng có trong TRAIN, model bỏ qua thông tin này |
 | `unseen_value` | Giá trị nhị phân chưa có trong TRAIN. TRAIN chỉ có `has_ois` bằng 1 hoặc thiếu, nên khi gửi 0 model tính như máy có OIS |
+| `minimal_input` | Ridge Log chỉ nhận đủ số trường tối thiểu. Nên bổ sung thông số |
+| `above_train_max` | Ridge Log dự đoán cao hơn training.max_price_vnd của TRAIN. Giữ nguyên giá |
 | `explanation_unavailable` | Có giá nhưng không tính được giải thích; `explanation` là `null` |
 
 Cảnh báo xét từng trường. Một cấu hình có thể không bị cảnh báo mà vẫn lạ ở cách kết hợp các thông số.
@@ -244,7 +246,7 @@ Mức phủ do quy trình hiệu chỉnh quyết định, không tự đặt. Kh
 **`explanation`** tính từ đúng model và đúng đầu vào của lần gọi đó.
 
 - Đóng góp của cột one-hot, cột báo thiếu và đặc trưng phái sinh được cộng về nhóm của trường gốc. Ví dụ `pixel_count` và `ppi` thuộc nhóm màn hình.
-- `method` là `linear_shap` cho model tuyến tính, `tree_shap` cho XGBoost và random forest. Loại khác thì có giá nhưng không có giải thích.
+- `method` là `linear_shap` cho model tuyến tính, `tree_shap` cho XGBoost và random forest. Ridge Log dùng `log_ridge_group_shap` với mốc là giá dự đoán ở vector trung bình TRAIN sau biến đổi. Giá trị Shapley tính trực tiếp theo nhóm trên thang VNĐ. Xem [quyết định chọn mô hình](DEPLOYMENT_SELECTION.md).
 - Trả đủ mọi nhóm; ví dụ trên chỉ ghi ba nhóm cho gọn. `base_value` cộng tất cả đóng góp phải bằng `prediction_vnd`, chênh không quá 100 đồng do làm tròn. Mức này đủ cho sai số `float32` bên trong XGBoost, đo được tối đa 35 đồng trên 650 cấu hình TRAIN. Không thỏa thì trả `null` kèm cảnh báo `explanation_unavailable`.
 - Nếu model cuối dùng `storage_ram_ratio`, RAM và bộ nhớ phải gộp thành một nhóm trong `explanation_groups`, vì đặc trưng này thuộc cả hai. Để tách riêng thì `explanation` là `null`.
 - `unit` hiện chỉ có `vnd`. Nếu model cuối dự đoán log giá, đóng góp không còn cộng trực tiếp bằng tiền và phải sửa hợp đồng.

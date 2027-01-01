@@ -107,7 +107,10 @@ def show_price(outcome, current, meta):
     else:
         if result["stage"] != "final":
             notes.append("<strong>Mô hình ứng viên, chưa phải bản chốt</strong>")
-        if warnings := warning_lines(result["warnings"], LABELS):
+        warnings = warning_lines(result["warnings"], LABELS)
+        warnings.extend(escape(w["message"]) for w in result["warnings"]
+                        if w.get("code") in {"minimal_input", "above_train_max"})
+        if warnings:
             notes += [f'<span class="sp-warn">{line}</span>' for line in warnings]
             notes.append("Vì vậy giá này chỉ để tham khảo.")
         if result["prediction_interval"] is None:
@@ -125,7 +128,10 @@ def show_reasons(outcome, meta):
     st.html(f"<h2>Vì sao ra {million(result['prediction_vnd'])} triệu</h2>")
     if result["explanation"]:
         base = million(result["explanation"]["base_value"])
-        st.html(f"<p>Mô hình bắt đầu từ {base} triệu, mức trung bình trên các máy nó đã học, "
+        reference = ("giá tại giá trị trung bình của các đặc trưng đã biến đổi"
+                     if result["explanation"].get("method") == "log_ridge_group_shap"
+                     else "mức tham chiếu của mô hình")
+        st.html(f"<p>Mô hình bắt đầu từ {base} triệu, {reference}, "
                 "rồi cộng trừ theo từng nhóm thông số. Đơn vị: triệu đồng.</p>"
                 + contributions(result["explanation"], {g["key"]: g["label"] for g in meta["explanation_groups"]})
                 + '<p class="sp-mute">Các con số cho biết mô hình tính thế nào, không có nghĩa là nâng một thông số '

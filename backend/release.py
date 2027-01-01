@@ -43,6 +43,7 @@ class Training(Strict):
     folds_sha256: str = Field(pattern=SHA256)
     offers: int = Field(gt=0)
     families: int = Field(gt=0)
+    max_price_vnd: int | None = Field(default=None, gt=0)
 
 
 class Option(Strict):
