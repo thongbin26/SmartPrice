@@ -4,6 +4,10 @@
 
 Mọi số trong các ví dụ JSON là số minh họa, không phải kết quả thực nghiệm.
 
+## Kiểm tra giá trước khi phát hành
+
+`backend.make_release` kiểm tra dự đoán trên toàn bộ TRAIN trước khi ghi tệp. Sai kích thước hoặc giá không hữu hạn sẽ dừng tạo bản phát hành. Nếu có giá làm tròn ≤ 0, chỉ tạo được bản `candidate` để kiểm tra. Lệnh với `--stage final` dừng và giữ nguyên tệp cũ. Vẫn cần kiểm tra dự đoán ngoài fold và các điều kiện chốt mô hình trong ML_PROTOCOL. Xem [đối chiếu TV4](TV4_PRICE_AUDIT.md).
+
 ## Nguyên tắc
 
 - Backend nạp pipeline từ `backend/model/best_model.joblib` một lần lúc khởi động. Streamlit chỉ gọi HTTP, không nạp model và không đọc tệp dữ liệu.
