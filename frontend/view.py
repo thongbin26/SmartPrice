@@ -29,7 +29,10 @@ def ruler(price=None, base=None, old=False, top=None, full=False):
     Plain HTML, because st.html removes <svg>. Positions are percentages, so text never shrinks.
     """
     top = top or scale_max(max(price or 0, base or 0))
-    last = (top - 1) // 10 * 10
+    # Log-price extrapolation can be huge. Bound DOM size independently of price.
+    step = max(1, (top + 119) // 120)
+    major = 10 * step
+    last = (top - 1) // major * major
 
     def at(vnd):
         return f"{100 * vnd / 1e6 / top:.3f}%"
@@ -41,10 +44,10 @@ def ruler(price=None, base=None, old=False, top=None, full=False):
     parts = []
     if price is not None:
         parts.append(f'<span class="sp-tape" style="width:{at(price)}"></span>')
-    for v in range(top + 1):
-        size = "sp-ten" if v % 10 == 0 else "sp-five" if v % 5 == 0 else "sp-one"
+    for v in range(0, top + 1, step):
+        size = "sp-ten" if v % major == 0 else "sp-five" if v % (5 * step) == 0 else "sp-one"
         on = " sp-on" if full or price is not None and v <= price / 1e6 else ""
-        number = f"{v} triệu" if v == last else v if v % 10 == 0 and v < top else ""
+        number = f"{v} triệu" if v == last else v if v % major == 0 and v < top else ""
         parts.append(f'<i class="{size}{on}" style="left:{at(v * 1e6)}">{number}</i>')
     label = f"Thước giá từ 0 đến {top} triệu đồng"
     if price is not None:

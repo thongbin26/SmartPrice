@@ -1,0 +1,78 @@
+{
+  "selected": "ridge_selected_log",
+  "train_sha256": "1f69405efc4ec51f85847e8892ae4381cb73c6953b401bf306f1c5e44bbd6c48",
+  "folds_sha256": "37e6186ef041307c83e0c3d92f8d4d947964347bab792647a6b419ff0e2975f0",
+  "pooled": {
+    "ridge_selected": {
+      "n": 650,
+      "mae": 3966553.6953553697,
+      "rmse": 5287771.234882735,
+      "r2": 0.8687261581434156,
+      "mape": 38.71169164574901,
+      "bias": 236981.08915109176,
+      "median_ae": 3060847.3118492626,
+      "p95_ae": 10177634.352868732,
+      "max_ae": 24035036.940653265,
+      "invalid": 15,
+      "above_segment_max": 0,
+      "fold_mae_sd": 778286.5597106136,
+      "train_mae": 2080329.3772372573,
+      "max_pred": 66694798.913063064,
+      "family_mae": 4267189.359119885,
+      "extreme_families": 0,
+      "extreme_folds": [],
+      "max_error_fold": 2
+    },
+    "xgboost_fe": {
+      "n": 650,
+      "mae": 3978216.2696153848,
+      "rmse": 6228256.2472458575,
+      "r2": 0.8178765686617441,
+      "mape": 25.96028627412929,
+      "bias": -1055930.7496153847,
+      "median_ae": 2051608.5,
+      "p95_ae": 13699869.2,
+      "max_ae": 27953806.0,
+      "invalid": 0,
+      "above_segment_max": 0,
+      "fold_mae_sd": 1681396.987914302,
+      "train_mae": 845466.218701923,
+      "max_pred": 53371580.0,
+      "family_mae": 3549081.0232562083,
+      "extreme_families": 0,
+      "extreme_folds": [],
+      "max_error_fold": 1
+    },
+    "ridge_selected_log": {
+      "n": 650,
+      "mae": 3740335.5782781453,
+      "rmse": 6250468.034304163,
+      "r2": 0.8165752412745582,
+      "mape": 24.909574615577718,
+      "bias": -53888.3865721469,
+      "median_ae": 1948194.2401461164,
+      "p95_ae": 11879499.057430122,
+      "max_ae": 46438516.95143697,
+      "invalid": 0,
+      "above_segment_max": 11,
+      "fold_mae_sd": 1397126.9756360576,
+      "train_mae": 2434536.097818576,
+      "max_pred": 102428516.95143697,
+      "family_mae": 3576641.9494270263,
+      "extreme_families": 3,
+      "extreme_folds": [
+        1,
+        2
+      ],
+      "max_error_fold": 2
+    }
+  },
+  "paired": {
+    "log_minus_xgb_mae": -237880.69133723938,
+    "log_wins_families": 58,
+    "family_bootstrap_95": [
+      -1228250.122761621,
+      665303.4252407497
+    ]
+  }
+}

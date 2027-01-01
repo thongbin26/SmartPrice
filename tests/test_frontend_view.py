@@ -178,3 +178,11 @@ def test_folds_can_be_read_without_the_dots():
 def test_folds_colour_by_family():
     html = folds([model(n, 1_000_000) for n in ("ridge_fe", "xgboost", "random_forest_fe", "new_model")], [])
     assert re.findall(r'<tr class="([^"]*)"', html) == ["sp-ridge", "sp-xgboost", "sp-random_forest", "sp-other"]
+
+
+@pytest.mark.parametrize("price", [566_985_890_000, 10**16])
+def test_extreme_price_keeps_ruler_bounded_and_accurate(price):
+    html = ruler(price)
+    assert html.count("<i ") <= 121
+    assert tape_width(html) == pytest.approx(100 * price / 1e6 / scale_max(price), abs=0.001)
+    assert million(price) in html
