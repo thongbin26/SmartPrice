@@ -5,9 +5,9 @@ import json
 import platform
 from importlib.metadata import version
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import joblib
-import numpy as np
 from fastapi.testclient import TestClient
 
 from backend.main import create_app
@@ -25,6 +25,20 @@ SELECTED = "ridge_selected_log"
 
 
 def build(folder, name=SELECTED):
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    if folder.exists():
+        raise FileExistsError(folder)
+    # Publish all three files together only after API and explanation checks pass.
+    with TemporaryDirectory(dir=folder.parent) as tmp:
+        staged = Path(tmp) / "candidate"
+        report = _build(staged, name)
+        if folder.exists():
+            raise FileExistsError(folder)
+        staged.rename(folder)
+        return report
+
+
+def _build(folder, name):
     train_dir = ROOT / "data/splits"
     data, ref = frozen_train(train_dir)
     X = data[MODEL_INPUT]
@@ -62,6 +76,9 @@ def build(folder, name=SELECTED):
         if body["prediction_vnd"] != expected or not body["explanation"] or body["prediction_interval"] is not None:
             raise ValueError("API smoke check failed")
         explainer = client.app.state.model.explainer
+        if name == SELECTED and (explainer.method != "log_ridge_group_shap"
+                                 or "minimal_input" not in {w["code"] for w in body["warnings"]}):
+            raise ValueError("Missing candidate explanation or minimal-input warning")
         gaps = []
         for i, price in enumerate(prices):
             rounded = round(float(price))

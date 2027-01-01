@@ -38,8 +38,6 @@ def reference_shap(log_base, shifts):
     return base, base * increments * ((weights / 2) @ (left * right))
 
 
-
-
 MAX_GAP_VND = 100  # float32 inside XGBoost and rounding every group to whole đồng.
 SOURCES = {name: (name,) for name in FEATURES} | {
     "pixel_count": ("resolution_width", "resolution_height"),

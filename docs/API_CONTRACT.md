@@ -87,9 +87,10 @@ Backend kiểm theo thứ tự sau. Bước nào hỏng thì dừng, server vẫ
 | 4 | Tệp model tồn tại | `artifact_missing` |
 | 5 | SHA-256 khớp, kiểm trước khi gọi `joblib.load` | `checksum_mismatch` |
 | 6 | Nạp được pipeline | `load_failed` |
-| 7 | Dự đoán mẫu `smoke_test` lệch không quá 1 đồng | `smoke_test_failed` |
+| 7 | Nhãn `ridge_selected_log` khớp với Ridge dùng log/exp, alpha 10 | `release_invalid` |
+| 8 | Giá mẫu `smoke_test` dương sau làm tròn và lệch không quá 1 đồng | `smoke_test_failed` |
 
-Bước 7 bắt trường hợp mã trong `smartprice/` đã đổi nhưng tệp model thì chưa.
+Ridge Log yêu cầu `training.max_price_vnd` dương để phát cảnh báo ngoại suy. Bước 8 bắt trường hợp mã trong `smartprice/` đã đổi nhưng tệp model thì chưa.
 
 ## Định dạng lỗi
 

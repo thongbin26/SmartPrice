@@ -176,3 +176,21 @@ def test_a_rerun_never_overwrites_a_field_the_user_may_be_typing_in(open_page):
     page = fill(open_page(), ram_gb=8)
     page = fill(page, storage_gb=256)
     assert [w.key for w in page.number_input if w.proto.set_value] == []
+
+
+def test_log_ridge_explains_reference_and_displays_both_warnings(open_page):
+    from backend.make_release import build_groups
+    from experiments.deployment_review import models
+    from tests.conftest import feature_means, train_rows
+
+    X, y = train_rows()
+    model = models()["ridge_selected_log"].fit(X, y)
+    inner = model.regressor_
+    page = open_page(model=model, estimator="ridge_selected_log", training__max_price_vnd=1,
+                     feature_means=feature_means(inner),
+                     explanation_groups=build_groups(inner[-2].get_feature_names_out()))
+    shown = text(price(fill(page, **MAIN)))
+    assert "Bạn mới nhập số thông số tối thiểu" in shown
+    assert "Giá dự đoán vượt mức cao nhất" in shown
+    assert "Giá vượt mức cao nhất đã học" in shown
+    assert "trung bình của các đặc trưng đã biến đổi" in shown

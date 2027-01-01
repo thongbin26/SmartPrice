@@ -139,6 +139,8 @@ def show_reasons(outcome, meta):
     else:
         st.html("<p>Chưa giải thích được mức giá này.</p>")
     outside = [LABELS[w["field"]] for w in result["warnings"] if w["field"] in LABELS]
+    if any(w.get("code") == "above_train_max" for w in result["warnings"]):
+        outside.append("Giá vượt mức cao nhất đã học")
     stage = "Bản chốt" if result["stage"] == "final" else "Ứng viên, chưa chốt"
     st.html(facts([
         ("Mô hình", f"{meta['model']['estimator']}, bản {result['model_version']}"), ("Tình trạng", stage),
